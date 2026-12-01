@@ -19,7 +19,7 @@ const CORS = {
 };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
 
-const MAX_REMINDERS = 500;
+const MAX_REMINDERS = 1500;
 // Un rappel en retard de plus de 30 min (programme arrêté, téléphone injoignable…) n'est plus envoyé
 const LATE_LIMIT_MS = 30 * 60 * 1000;
 

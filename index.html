@@ -109,7 +109,7 @@ function buildCycle(periods){
 function dStr(d){return`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;}
 function addDays(d,n){const r=new Date(d);r.setDate(r.getDate()+n);return r;}
 const REPEATS=[{key:"none",label:"Jamais"},{key:"daily",label:"Chaque jour"},{key:"weekly",label:"Chaque semaine"},{key:"monthly",label:"Chaque mois"},{key:"yearly",label:"Chaque année"}];
-const REMINDERS=[{min:0,label:"À l'heure"},{min:15,label:"15 min avant"},{min:60,label:"1 h avant"},{min:1440,label:"La veille"}];
+const REMINDERS=[{min:0,label:"À l'heure"},{min:5,label:"5 min avant"},{min:15,label:"15 min avant"},{min:60,label:"1 h avant"},{min:1440,label:"La veille"}];
 // Un événement a-t-il lieu ce jour-là (date "AAAA-MM-JJ") ? Gère les répétitions et les dates retirées.
 function occursOn(ev,ds){
   if(ds===ev.date)return true;
@@ -170,7 +170,7 @@ function reminderBody(ev,at){
   if(ev.reminder===60)return`Dans 1 heure, à ${t}`;
   return`Dans ${ev.reminder} minutes, à ${t}`;
 }
-function upcomingReminders(events,now=new Date()){
+function upcomingReminders(events,now=new Date(),titleFor=null){
   const out=[];
   const first=new Date(now.getFullYear(),now.getMonth(),now.getDate());
   for(const ev of events){
@@ -180,11 +180,97 @@ function upcomingReminders(events,now=new Date()){
       if(!occursOn(ev,ds))continue;
       const at=new Date(d.getFullYear(),d.getMonth(),d.getDate(),ev.hour,ev.min||0);
       const fire=new Date(at.getTime()-ev.reminder*60000);
-      if(fire>now)out.push({key:`${ev.id}-${ds}-${ev.hour}h${ev.min||0}-${ev.reminder}`,at:fire.toISOString(),title:ev.title,body:reminderBody(ev,at)});
+      if(fire>now)out.push({key:`${ev.id}-${ds}-${ev.hour}h${ev.min||0}-${ev.reminder}`,at:fire.toISOString(),title:titleFor?titleFor(ev,ds):ev.title,body:reminderBody(ev,at)});
       if(!ev.repeat||ev.repeat==="none")break;
     }
   }
-  return out.sort((a,b)=>a.at<b.at?-1:1).slice(0,400);
+  return out.sort((a,b)=>a.at<b.at?-1:1).slice(0,1200);
+}
+// ── Ma routine : un événement « chaque semaine » par jour et par moment (couleur « routine »).
+// t = heure ; sans t, le moment n'a pas d'heure précise (a = heure de rangement dans la journée).
+// free = Temps libre (pas de rappel, pas de case à cocher) ; kind = moment adouci les jours de règles.
+const R_WAKE={title:"Réveil",note:"Volets, verre d'eau, lit",art:"sunrise"};
+const R_COMMON_EVENING=[
+  {t:"19:00",title:"Dîner",art:"plate"},
+  {t:"20:15",title:"Penthouse Tour",art:"broom"},
+];
+const R_NIGHT=[
+  {t:"22:00",title:"Magnésium",art:"pills"},
+  {t:"22:15",title:"Téléphone posé + soins du soir",note:"10 min",art:"phonebottle"},
+  {t:"22:30",title:"Au lit",note:"Dodo à 23h",art:"moon"},
+];
+const R_FREE=t=>({t,title:"Temps libre",art:"feather",free:true});
+const ROUTINE_DAYS={
+  work:[
+    {t:"08:00",...R_WAKE},{t:"08:20",title:"Petit-déj",art:"breakfast"},
+    {t:"09:15",title:"Sport",note:"30 min",art:"shoe",kind:"sport"},
+    {t:"09:45",title:"Douche et préparation",art:"droplet"},
+    {t:"10:30",title:"Travail",art:"laptop",kind:"work"},
+    {t:"12:30",title:"Déjeuner",art:"plate"},
+    {t:"14:00",title:"Travail",art:"laptop",kind:"work"},
+    {a:"17:00",title:"Temps libre",note:"Après le travail",art:"feather",free:true},
+    ...R_COMMON_EVENING,R_FREE("20:45"),...R_NIGHT,
+  ],
+  gym:[
+    {t:"08:00",...R_WAKE},{t:"08:20",title:"Petit-déj",art:"breakfast"},
+    {t:"08:45",title:"Douche et préparation",art:"droplet"},
+    {t:"09:30",title:"Travail",art:"laptop",kind:"work"},
+    {t:"12:30",title:"Déjeuner",art:"plate"},
+    {t:"14:00",title:"Travail si besoin",art:"laptop",kind:"work"},
+    {a:"15:30",title:"Temps libre",note:"Après le travail",art:"feather",free:true},
+    {t:"16:30",title:"Salle avec mon copain",art:"dumbbell",kind:"gym"},
+    R_FREE("18:00"),...R_COMMON_EVENING,R_FREE("20:45"),...R_NIGHT,
+  ],
+  sat:[
+    {a:"09:00",title:"Réveil libre",art:"sunrise"},
+    {a:"09:30",title:"Petit-déj, douche et préparation",art:"breakfast"},
+    {t:"10:30",title:"Courses avec mon copain",art:"basket"},
+    {t:"12:30",title:"Déjeuner",art:"plate"},
+    {t:"14:00",title:"Ménage",note:"1h30",art:"bucket"},
+    R_FREE("15:30"),...R_COMMON_EVENING,R_FREE("20:45"),
+    {t:"22:15",title:"Téléphone posé",art:"phonesleep"},
+    {t:"22:30",title:"Au lit",art:"moon"},
+  ],
+  sun:[
+    {a:"09:00",title:"Réveil libre",art:"sunrise"},
+    {a:"09:30",title:"Petit-déj, douche et préparation",art:"breakfast"},
+    {t:"10:00",title:"Lessive",art:"laundry"},
+    R_FREE("10:30"),
+    {t:"12:30",title:"Déjeuner",art:"plate"},
+    {t:"14:00",title:"Batch cooking avec mon copain",note:"2h30",art:"pot"},
+    {t:"16:30",title:"Bilan de la semaine",note:"30 min : ce qui a marché + mes 3 priorités de la semaine",art:"notebook"},
+    R_FREE("17:00"),...R_COMMON_EVENING,
+    {t:"22:15",title:"Téléphone posé",art:"phonesleep"},
+    {t:"22:30",title:"Au lit",art:"moon"},
+  ],
+};
+// getDay() : 0 = dimanche … 6 = samedi
+const ROUTINE_WEEK={1:"gym",2:"work",3:"work",4:"gym",5:"work",6:"sat",0:"sun"};
+// En bas de la fiche, le week-end, sans heure
+const ROUTINE_WEEKEND_EXTRAS=[
+  {title:"Skincare longue",note:"Quand j'en ai envie",art:"bottlestar"},
+  {title:"Travail",note:"Seulement si j'en ai envie",art:"laptop"},
+];
+// Les jours de règles, ces moments s'adoucissent (affichage seulement : rien n'est modifié)
+const SOFT_MOMENTS={sport:{title:"Pilates ou yoga 20 min",note:"",art:"yogamat"},gym:{title:"Pilates ou yoga à la maison",note:"",art:"yogamat"},work:{title:"Travail à mon rythme",art:"laptop"}};
+// Ajoute les moments manquants (clé rkey) : jamais de doublon, rien d'existant n'est touché.
+function withRoutine(events,today=new Date()){
+  const have=new Set(events.filter(e=>e.rkey).map(e=>e.rkey));
+  const mon=new Date(today.getFullYear(),today.getMonth(),today.getDate()-((today.getDay()+6)%7));
+  const added=[];let n=0;
+  for(let i=0;i<7;i++){
+    const d=addDays(mon,i),wd=d.getDay();
+    for(const m of ROUTINE_DAYS[ROUTINE_WEEK[wd]]){
+      const time=m.t||m.a,[h,mi]=time.split(":").map(Number);
+      const rkey=`${wd}-${time}-${m.title}`;
+      if(have.has(rkey))continue;
+      have.add(rkey);
+      added.push({id:Date.now()*100+(n++),date:dStr(d),hour:h,min:mi,endHour:null,endMin:null,
+        title:m.title,note:m.note||"",color:"routine",repeat:"weekly",reminder:(m.t&&!m.free)?5:null,
+        routine:true,rkey,rtitle:m.title,art:m.art,kind:m.kind||null,free:!!m.free,noTime:!m.t});
+    }
+  }
+  return [...events,...added];
 }
 function sameDay(a,b){return a.getFullYear()===b.getFullYear()&&a.getMonth()===b.getMonth()&&a.getDate()===b.getDate();}
 function getMonDay(d){const day=d.getDay();return day===0?6:day-1;}
@@ -232,6 +318,7 @@ const COLORS=[
   {key:"purple",hex:"#6b4530",light:"rgba(107,69,48,0.20)",text:"#3d2817"},
   {key:"gold",hex:"#a97c4f",light:"rgba(169,124,79,0.28)",text:"#4a3220"},
   {key:"blue",hex:"#e0c9a6",light:"rgba(224,201,166,0.45)",text:"#6b4530"},
+  {key:"routine",hex:"#9aab8c",light:"rgba(154,171,140,0.22)",text:"#4f5e44"},
 ];
 const HABIT_ACCENT={
   pink:{border:"#cb8f62",bg:"rgba(203,143,98,0.14)"},
@@ -299,10 +386,43 @@ const css=`
 .day-hdr{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;}
 .day-title{font-family:'Quicksand',sans-serif;font-weight:600;font-size:17px;color:${DARK};}
 .day-sub{font-size:10px;color:#aaa;letter-spacing:.5px;text-transform:uppercase;text-align:center;}
+.art-badge{flex-shrink:0;border-radius:50%;display:flex;align-items:center;justify-content:center;color:${MAUVE};background:radial-gradient(circle at 32% 28%,rgba(255,255,255,0.9),${BLUSH} 65%,${GOLD} 100%);box-shadow:inset -2px -2px 4px rgba(74,40,23,0.15),inset 2px 2px 4px rgba(255,255,255,0.5);}
+.art-badge.routine{color:#4f5e44;background:radial-gradient(circle at 32% 28%,rgba(255,255,255,0.95),#dfe6d6 62%,#9aab8c 100%);}
+.epill-main{display:flex;align-items:center;gap:7px;min-width:0;}
+.r-tag{font-size:9.5px;letter-spacing:.3px;padding:2px 7px;border-radius:999px;background:rgba(255,255,255,0.75);color:#4f5e44;flex-shrink:0;}
+.epill.free{background:transparent !important;border:1.5px dashed #b9c4ae;border-left-width:1.5px !important;color:#7b8a6f !important;}
+.soft-banner{display:flex;align-items:center;gap:12px;background:linear-gradient(135deg,#f3e6dc,#ecdccc);border-radius:22px;padding:14px 16px;margin-bottom:14px;color:${MAUVE};font-family:'Quicksand',sans-serif;font-weight:600;font-size:16px;line-height:1.35;}
+.routine-toggle{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;padding:11px;margin-bottom:12px;border-radius:18px;border:1.5px solid #cfd8c6;background:#f1f4ec;color:#4f5e44;font-family:'Jost',sans-serif;font-size:14px;cursor:pointer;}
+.wk-card{background:white;border-radius:26px;padding:20px 18px;margin:22px 0 16px;box-shadow:0 2px 10px rgba(107,69,48,0.18);}
+.wk-title{font-family:'Quicksand',sans-serif;font-weight:700;font-size:20px;color:${DARK};margin-bottom:14px;}
+.wk-day{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:18px;}
+.wk-day-name{font-family:'Quicksand',sans-serif;font-weight:700;font-size:19px;color:${DARK};text-transform:capitalize;text-align:center;}
+.wk-day-sub{font-size:13px;color:#9aab8c;text-align:center;margin-top:2px;}
+.wk-arrow{width:46px;height:46px;border-radius:50%;border:1.5px solid ${BLUSH};background:${CREAM};color:${MAUVE};font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;}
+.wk-label{font-size:13px;letter-spacing:.6px;text-transform:uppercase;color:#a99;margin:6px 0 10px;}
+.wk-prio{width:100%;padding:13px 15px;border:1.5px solid ${BLUSH};border-radius:18px;background:${CREAM};font-family:'Jost',sans-serif;font-size:16px;color:${DARK};margin-bottom:9px;outline:none;}
+.wk-prio:focus{border-color:#9aab8c;}
+.wk-progress{display:flex;align-items:center;gap:12px;margin:18px 0 14px;font-size:15px;color:#4f5e44;}
+.wk-bar{flex:1;height:12px;border-radius:999px;background:#eef1e8;overflow:hidden;}
+.wk-bar-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,#b9c4ae,#8a9c7b);transition:width .35s ease;}
+.wk-row{display:flex;align-items:center;gap:13px;padding:13px 4px;border-top:1px solid #f1ebe3;}
+.wk-row:first-of-type{border-top:none;}
+.wk-row.tap{cursor:pointer;}
+.wk-time{width:54px;flex-shrink:0;font-size:15px;color:#8a9c7b;font-weight:500;}
+.wk-text{flex:1;min-width:0;font-size:16.5px;line-height:1.4;color:${DARK};}
+.wk-note{display:block;font-size:13.5px;color:#a3a3a3;margin-top:2px;}
+.wk-row.free .wk-text{color:#8a9c7b;}
+.wk-row.done .wk-text{color:#bbb;text-decoration:line-through;}
+.wk-check{width:30px;height:30px;border-radius:50%;border:2px solid #cfd8c6;flex-shrink:0;display:flex;align-items:center;justify-content:center;color:white;transition:all .18s;}
+.wk-check.on{background:linear-gradient(135deg,#8a9c7b,#b9c4ae);border-color:transparent;}
+.away-card{display:flex;gap:14px;background:#f7f2ea;border-radius:24px;padding:18px 16px;margin-bottom:16px;border:1.5px dashed ${BLUSH};}
+.away-title{font-family:'Quicksand',sans-serif;font-weight:700;font-size:17px;color:${DARK};margin-bottom:10px;}
+.away-line{display:flex;gap:9px;font-size:15.5px;line-height:1.45;color:${DARK};margin-bottom:9px;}
+.away-num{width:24px;height:24px;border-radius:50%;background:white;color:${MAUVE};font-size:13px;font-weight:600;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:1px;}
 .tslot{display:flex;align-items:flex-start;min-height:44px;border-top:1px solid rgba(107,69,48,0.22);}
 .tlabel{width:38px;font-size:10px;color:#ccc;padding-top:5px;flex-shrink:0;}
 .slot-c{flex:1;padding:3px 0 3px 5px;display:flex;flex-direction:column;gap:3px;}
-.epill{border-radius:999px;padding:6px 12px;font-size:12px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:5px;}
+.epill{border-radius:999px;padding:7px 12px;font-size:13.5px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:5px;}
 .edel{display:inline-flex;align-items:center;gap:5px;opacity:0;font-size:11px;color:#ff9999;background:none;border:none;cursor:pointer;padding:0 2px;transition:opacity .15s;}
 .epill:hover .edel,.epill:active .edel{opacity:1;}
 .add-ev{margin-top:12px;width:100%;padding:11px;border:2px dashed ${BLUSH};background:transparent;border-radius:17px;cursor:pointer;font-family:'Jost',sans-serif;font-size:12px;color:${R};letter-spacing:.4px;transition:all .18s;display:flex;align-items:center;justify-content:center;gap:6px;}
@@ -565,6 +685,23 @@ function Icon({name,size=16,strokeWidth=1.8,style}){
     case "music":return(<svg {...p}><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>);
     case "bed":return(<svg {...p}><path d="M3 18.5V6.5M3 14h18v4.5M21 14v-2.5a3 3 0 0 0-3-3h-7V14"/><circle cx="7" cy="11" r="1.8"/></svg>);
     case "apple":return(<svg {...p}><path d="M12 8c-1.6-1-5-1.1-6.2 1.9-1.3 3.1.4 7.5 2.4 9.3 1.2 1.1 2.3.8 3.8.2 1.5.6 2.6.9 3.8-.2 2-1.8 3.7-6.2 2.4-9.3C17 6.9 13.6 7 12 8z"/><path d="M12 8c0-2 1-3.6 3-4.2"/></svg>);
+    case "sunrise":return(<svg {...p}><path d="M3 17.5h18M6.5 17.5a5.5 5.5 0 0 1 11 0"/><path d="M12 6.5v2.2M5.3 9.8l1.5 1.5M18.7 9.8l-1.5 1.5M2.8 13.8h2M19.2 13.8h2M9 20.5h6"/></svg>);
+    case "breakfast":return(<svg {...p}><path d="M2.5 10.5h8v3a4 4 0 0 1-4 4h0a4 4 0 0 1-4-4z"/><path d="M10.5 11.8h.6a1.6 1.6 0 0 1 0 3.2h-.9M5 7.8c0-1 .8-1.3.8-2.3M8 7.8c0-1 .8-1.3.8-2.3"/><path d="M13 19.5c.9-3 3-4.8 5-4.8s4.1 1.8 5 4.8c-1.4.8-3.1 1.2-5 1.2s-3.6-.4-5-1.2z"/><path d="M16.3 15.2l.7 5.4M19.7 15.2l-.7 5.4"/></svg>);
+    case "laptop":return(<svg {...p}><rect x="4.5" y="5" width="15" height="10.5" rx="1.8"/><path d="M2.5 18.5h19M10 18.5h4"/><path d="M12 12.6s-2.2-1.3-2.2-2.8a1.2 1.2 0 0 1 2.2-.6 1.2 1.2 0 0 1 2.2.6c0 1.5-2.2 2.8-2.2 2.8z"/></svg>);
+    case "plate":return(<svg {...p}><circle cx="12.3" cy="12" r="5.8"/><circle cx="12.3" cy="12" r="3.1"/><path d="M2.8 4.5v3.3a1.4 1.4 0 0 0 2.8 0V4.5M4.2 9.3v10.2M21 4.5c-1.2 1.2-1.7 3-1.7 5.3h1.7v9.7"/></svg>);
+    case "feather":return(<svg {...p}><path d="M19.5 4C13 4 8 8.5 8 15v1.8l1.8-.3C16.5 15.5 19.5 10.5 19.5 4z"/><path d="M4.5 20l10-10M10.5 13.5h3.2M12.8 10.8h3.3"/></svg>);
+    case "broom":return(<svg {...p}><path d="M20 3.5l-6.6 7.8"/><path d="M11.2 9.8l4 3.3-1.4 1.8-4.1-3.3z"/><path d="M9.7 11.6c-2 1.6-4.3 2.7-6.2 3.1 1 2.9 3.8 5.4 7 6.3.4-1.9 1.6-4.1 3.3-6.1"/><path d="M6.8 15.9l2.4 2M5.4 17.7l2.4 2"/></svg>);
+    case "pills":return(<svg {...p}><rect x="6.5" y="9" width="11" height="11.5" rx="2.5"/><rect x="6" y="4.5" width="12" height="4.5" rx="1.6"/><path d="M10.4 17.2a1.4 1.4 0 0 1-1-2.4l2.4-1.7a1.4 1.4 0 0 1 1.7 2.3l-2.4 1.7a1.4 1.4 0 0 1-.7.1z"/></svg>);
+    case "phonesleep":return(<svg {...p}><rect x="4.5" y="4" width="10" height="16.5" rx="2.5"/><path d="M8 17.5h3M7.6 10.8c.6.6 1.4.6 2 0M10.4 10.8c.6.6 1.4.6 2 0"/><path d="M16.5 4h3l-3 3.5h3M17.5 10.5h2l-2 2.3h2"/></svg>);
+    case "phonebottle":return(<svg {...p}><rect x="3" y="5" width="9" height="15.5" rx="2.3"/><path d="M6 17.5h3M6.1 11.3c.5.5 1.2.5 1.7 0M8.4 11.3c.5.5 1.2.5 1.7 0"/><rect x="14.5" y="11" width="6" height="9.5" rx="1.8"/><path d="M16.2 11V9h2.6v2M16.7 9V7h1.6v2"/></svg>);
+    case "basket":return(<svg {...p}><path d="M3.5 10.5h17l-1.6 8a2 2 0 0 1-2 1.6H7.1a2 2 0 0 1-2-1.6z"/><path d="M7.5 10.5a4.5 4.5 0 0 1 9 0M9.5 13.5v3.5M12 13.5v3.5M14.5 13.5v3.5"/></svg>);
+    case "bucket":return(<svg {...p}><path d="M3 9.5h10.5l-1.3 9.6a1.6 1.6 0 0 1-1.6 1.4H5.9a1.6 1.6 0 0 1-1.6-1.4z"/><path d="M4 9.5a4.3 4.3 0 0 1 8.5 0"/><rect x="15" y="14.5" width="6.5" height="5.5" rx="1.5"/><circle cx="17.5" cy="10" r="1.2"/><circle cx="20.3" cy="7.5" r=".9"/></svg>);
+    case "laundry":return(<svg {...p}><path d="M4 10h16l-1.5 9.5a1.6 1.6 0 0 1-1.6 1.4H7.1a1.6 1.6 0 0 1-1.6-1.4z"/><path d="M7 13.5h10M7.6 17h8.8"/><path d="M6.5 10c0-2.2 2.3-3.3 4-2 1.6-1.8 4.7-1.2 5.2 1 1.4-.2 2.3.4 2.6 1"/></svg>);
+    case "pot":return(<svg {...p}><path d="M4.5 11.5h15v5.5a3 3 0 0 1-3 3h-9a3 3 0 0 1-3-3z"/><path d="M2.5 13.5h2M19.5 13.5h2M5 11.5c0-1.7 3.1-3 7-3s7 1.3 7 3M12 8.5V7"/><path d="M8.5 5.5c0-1 .8-1.3.8-2.3M15 5.5c0-1 .8-1.3.8-2.3"/></svg>);
+    case "notebook":return(<svg {...p}><rect x="5.5" y="3.5" width="14" height="17" rx="2"/><path d="M5.5 7.5H3.8M5.5 12H3.8M5.5 16.5H3.8M9.5 8h6M9.5 12h6M9.5 16h3.5"/></svg>);
+    case "bottlestar":return(<svg {...p}><rect x="4.5" y="10" width="8" height="10.5" rx="2"/><path d="M6.5 10V8h4v2M8.5 8V5.5H12"/><path d="M18 3.5c.4 2.2 1.3 3.1 3.5 3.5-2.2.4-3.1 1.3-3.5 3.5-.4-2.2-1.3-3.1-3.5-3.5 2.2-.4 3.1-1.3 3.5-3.5z"/></svg>);
+    case "yogamat":return(<svg {...p}><circle cx="7" cy="14.5" r="4.5"/><circle cx="7" cy="14.5" r="1.6"/><path d="M7 10h12.5a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H7"/></svg>);
+    case "suitcase":return(<svg {...p}><rect x="3.5" y="8" width="17" height="12" rx="2.5"/><path d="M9 8V6a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 6v2M8 8v12M16 8v12"/></svg>);
     case "bell":return(<svg {...p}><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>);
     case "repeat":return(<svg {...p}><path d="M4 11V9.5A3.5 3.5 0 0 1 7.5 6H19M16 3l3 3-3 3"/><path d="M20 13v1.5a3.5 3.5 0 0 1-3.5 3.5H5M8 21l-3-3 3-3"/></svg>);
     case "trash":return(<svg {...p}><path d="M4 7h16M10 11v6M14 11v6M5.5 7l1 12a2 2 0 0 0 2 1.8h7a2 2 0 0 0 2-1.8l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>);
@@ -596,7 +733,15 @@ function App(){
   const[calView,setCalView]=useState("day");
   const[curDate,setCurDate]=useState(new Date(TODAY));
   const[calMonth,setCalMonth]=useState({y:TODAY.getFullYear(),m:TODAY.getMonth()});
-  const[events,setEvents]=useState(()=>load("ml_events",DEF_EVENTS).map(e=>({...e,title:noEmoji(e.title)})));
+  const[events,setEvents]=useState(()=>{
+    const evs=load("ml_events",DEF_EVENTS).map(e=>({...e,title:noEmoji(e.title)}));
+    // Ma routine est ajoutée une seule fois ; ensuite on n'y touche plus (modifs et suppressions gardées)
+    return load("ml_routine_v1",false)===true?evs:withRoutine(evs);
+  });
+  const[routineHidden,setRoutineHidden]=useState(()=>load("ml_routine_hidden",false)===true);
+  const[wkOff,setWkOff]=useState(0);
+  const[wkPrio,setWkPrio]=useState(()=>{const v=load("ml_week_prio",{});return v&&typeof v==="object"&&!Array.isArray(v)?v:{};});
+  const[wkChecks,setWkChecks]=useState(()=>{const v=load("ml_week_checks",{});return v&&typeof v==="object"&&!Array.isArray(v)?v:{};});
   const[todos,setTodos]=useState(()=>load("ml_todos",DEF_TODOS).map(t=>({...t,text:noEmoji(t.text)})));
   const[habits,setHabits]=useState(()=>load("ml_habits",DEF_HABITS).map(h=>({...h,name:noEmoji(h.name),emoji:toIconName(h.emoji,h.name)})));
   const[habitChecks,setHabitChecks]=useState(()=>load("ml_habit_checks",{}));
@@ -651,6 +796,10 @@ function App(){
   const touchRef=useRef({x:0,y:0});
 
   useEffect(()=>{save("ml_events",events);},[events]);
+  useEffect(()=>{save("ml_routine_v1",true);},[]);
+  useEffect(()=>{save("ml_routine_hidden",routineHidden);},[routineHidden]);
+  useEffect(()=>{save("ml_week_prio",wkPrio);},[wkPrio]);
+  useEffect(()=>{save("ml_week_checks",wkChecks);},[wkChecks]);
   useEffect(()=>{save("ml_todos",todos);},[todos]);
   useEffect(()=>{save("ml_habits",habits);},[habits]);
   useEffect(()=>{save("ml_habit_checks",habitChecks);},[habitChecks]);
@@ -678,7 +827,7 @@ function App(){
   const syncPush=async()=>{
     const sub=await currentPushSub();
     if(!sub){setPushOn(false);return;}
-    await pushCall({action:"sync",subscription:sub.toJSON(),reminders:upcomingReminders(events)});
+    await pushCall({action:"sync",subscription:sub.toJSON(),reminders:upcomingReminders(events,new Date(),(ev,ds)=>softEv(ev,ds).title)});
   };
   // Chaque modification des événements (et chaque ouverture de l'appli) met à jour les rappels prévus
   useEffect(()=>{
@@ -695,16 +844,17 @@ function App(){
     setPushBusy(true);setPushErr("");
     try{
       const sub=await enablePush();
-      await pushCall({action:"sync",subscription:sub.toJSON(),reminders:upcomingReminders(events)});
+      await pushCall({action:"sync",subscription:sub.toJSON(),reminders:upcomingReminders(events,new Date(),(ev,ds)=>softEv(ev,ds).title)});
       await pushCall({action:"test",subscription:sub.toJSON()});
       setPushOn(true);setPushAsk(false);showToast("Notifications activées");
     }catch(e){setPushErr(e.message||String(e));}
     setPushBusy(false);
   };
   const selStr=dStr(curDate);
-  const dayEvs=events.filter(e=>occursOn(e,selStr)).sort((a,b)=>a.hour*60+a.min-(b.hour*60+b.min));
+  const shownEvents=routineHidden?events.filter(e=>!e.routine):events;
+  const dayEvs=shownEvents.filter(e=>occursOn(e,selStr)).sort((a,b)=>a.hour*60+a.min-(b.hour*60+b.min));
   const isToday=d=>sameDay(d,TODAY);
-  const hasEv=(y,m,d)=>{const ds=`${y}-${String(m+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`;return events.some(e=>occursOn(e,ds));};
+  const hasEv=(y,m,d)=>{const ds=`${y}-${String(m+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`;return events.some(e=>!e.routine&&occursOn(e,ds));};
   const getWkStart=date=>{const d=new Date(date),day=d.getDay(),diff=day===0?-6:1-day;d.setDate(d.getDate()+diff);return d;};
   const wkStart=getWkStart(curDate);
   const wkDays=Array.from({length:7},(_,i)=>addDays(wkStart,i));
@@ -741,6 +891,8 @@ function App(){
     const hasEnd=form.endHour!=="";
     const extra=hasEnd?{endHour:parseInt(form.endHour),endMin:parseInt(form.endMin||0)}:{endHour:null,endMin:null};
     const fields={title,hour:parseInt(form.hour)||0,min:parseInt(form.min)||0,color:form.color,repeat:form.repeat||"none",reminder:form.reminder,...extra};
+    // Un moment « sans heure précise » qui reçoit une heure devient un moment à heure fixe
+    if(modal.mode==="edit"&&modal.ev.noTime&&(fields.hour!==modal.ev.hour||fields.min!==modal.ev.min))fields.noTime=false;
     let saved;
     if(modal.mode==="add"){saved={id:Date.now(),date:selStr,...fields};setEvents(ev=>[...ev,saved]);}
     else{saved={...modal.ev,...fields};setEvents(ev=>ev.map(e=>e.id===modal.ev.id?saved:e));}
@@ -780,6 +932,34 @@ function App(){
   const delHabit=()=>{setHabits(h=>h.filter(x=>x.id!==editHabitId));setHabitModal(false);};
 
   const cycle=buildCycle(periods);
+  // Jours de règles (d'après l'onglet Cycle, lu sans rien modifier) : moments adoucis
+  const isSoftDay=ds=>cycle.phaseFor(parseD(ds)).key==="menstruelle";
+  const softEv=(ev,ds)=>{
+    const sm=ev.routine&&ev.kind&&ev.title===ev.rtitle&&SOFT_MOMENTS[ev.kind];
+    return sm&&isSoftDay(ds)?{...ev,...sm,note:sm.note??ev.note}:ev;
+  };
+  const homeEvs=dayEvs.filter(e=>!e.routine);
+  // Fiche « Ma semaine type »
+  const wkDate=addDays(parseD(cureDay),wkOff),wkDs=dStr(wkDate),wkIsToday=wkOff===0;
+  const wkMoments=events.filter(e=>e.routine&&occursOn(e,wkDs)).map(e=>softEv(e,wkDs)).sort((a,b)=>a.hour*60+a.min-(b.hour*60+b.min));
+  const wkTasks=wkMoments.filter(m=>!m.free);
+  const wkDone=wkChecks[cureDay]||[];
+  const wkDoneCount=wkTasks.filter(m=>wkDone.includes(m.rkey||String(m.id))).length;
+  const wkWeekend=wkDate.getDay()===0||wkDate.getDay()===6;
+  const wkPrios=wkPrio[wkDs]||["","",""];
+  const setPrio=(i,v)=>setWkPrio(pr=>{
+    const cur=[...(pr[wkDs]||["","",""])];cur[i]=v;
+    const limit=dStr(addDays(parseD(cureDay),-60)),next={};
+    Object.keys(pr).forEach(k=>{if(k>=limit)next[k]=pr[k];});
+    next[wkDs]=cur;return next;
+  });
+  const toggleWk=key=>setWkChecks(cc=>{
+    const cur=cc[cureDay]||[];
+    const ids=cur.includes(key)?cur.filter(x=>x!==key):[...cur,key];
+    const limit=dStr(addDays(parseD(cureDay),-60)),next={};
+    Object.keys(cc).forEach(k=>{if(k>=limit)next[k]=cc[k];});
+    next[cureDay]=ids;return next;
+  });
   const currentPhase=cycle.phase;
   const daysLeft=cycle.daysLeft;
   const dayInCycle=cycle.today.day;
@@ -1004,12 +1184,12 @@ function App(){
               <div className="wave-top"/>
               <div className="wave-title"><Icon name="calendar" size={13}/> Agenda du jour</div>
               <div className="wave-body">
-                {dayEvs.length===0?<div className="home-empty">Rien de prévu aujourd'hui</div>:
-                  dayEvs.slice(0,3).map(ev=>{const c=COLORS.find(x=>x.key===ev.color)||COLORS[0];return(
+                {homeEvs.length===0?<div className="home-empty">Rien de prévu aujourd'hui</div>:
+                  homeEvs.slice(0,3).map(ev=>{const c=COLORS.find(x=>x.key===ev.color)||COLORS[0];return(
                     <div key={ev.id} className="pill-row"><div className="pill-dot" style={{background:c.hex}}/>{String(ev.hour).padStart(2,"0")}:{String(ev.min).padStart(2,"0")} — {ev.title}</div>
                   );})
                 }
-                {dayEvs.length>3&&<div style={{fontSize:10,color:MAUVE,marginTop:2}}>+ {dayEvs.length-3} autre(s)</div>}
+                {homeEvs.length>3&&<div style={{fontSize:10,color:MAUVE,marginTop:2}}>+ {homeEvs.length-3} autre(s)</div>}
               </div>
             </div>
 
@@ -1038,6 +1218,10 @@ function App(){
                 </button>
               ))}
             </div>
+            {isSoftDay(calView==="day"?selStr:todayStr)&&(
+              <div className="soft-banner"><div className="art-badge" style={{width:40,height:40}}><Icon name="flower" size={20}/></div><span>Jour doux : prends soin de toi</span></div>
+            )}
+            <button className="routine-toggle" onClick={()=>setRoutineHidden(h=>!h)}><Icon name={routineHidden?"sun":"moon"} size={15}/>{routineHidden?"Afficher la routine":"Masquer la routine"}</button>
             {calView==="day"&&(
               <div>
                 <div className="day-hdr">
@@ -1054,12 +1238,14 @@ function App(){
                     <div key={h} className="tslot">
                       <div className="tlabel">{String(h).padStart(2,"0")}:00</div>
                       <div className="slot-c">
-                        {slotEvs.map(ev=>{
+                        {slotEvs.map(ev0=>{
+                          const ev=softEv(ev0,selStr);
                           const c=colCfg(ev.color);
                           return(
-                            <div key={ev.id} className="epill" style={{background:c.light,color:c.text,borderLeft:`3px solid ${c.hex}`}} onClick={e=>openEdit(ev,e)}>
-                              <span>{ev.title}{(ev.repeat&&ev.repeat!=="none"||ev.reminder!=null)&&<span className="ev-flags">{ev.repeat&&ev.repeat!=="none"&&<Icon name="repeat" size={10}/>}{ev.reminder!=null&&<Icon name="bell" size={10}/>}</span>}{ev.endHour!=null&&<span className="ev-time-tag"> · {String(ev.hour).padStart(2,"0")}:{String(ev.min).padStart(2,"0")}–{String(ev.endHour).padStart(2,"0")}:{String(ev.endMin).padStart(2,"0")}</span>}</span>
-                              <button className="edel" onClick={e=>{e.stopPropagation();askDelEv(ev,selStr);}}><Icon name="x" size={12}/></button>
+                            <div key={ev.id} className={`epill${ev.routine&&ev.free?" free":""}`} style={{background:c.light,color:c.text,borderLeft:`3px solid ${c.hex}`}} onClick={e=>openEdit(ev0,e)}>
+                              {ev.routine&&<span className="epill-main"><span className="art-badge routine" style={{width:26,height:26}}><Icon name={ev.art} size={14}/></span>{!ev.noTime&&<span className="ev-time-tag" style={{fontSize:12}}>{String(ev.hour).padStart(2,"0")}:{String(ev.min).padStart(2,"0")}</span>}<span>{ev.title}</span>{ev.reminder!=null&&<span className="ev-flags"><Icon name="bell" size={10}/></span>}{!ev.free&&<span className="r-tag">Routine</span>}</span>}
+                              {!ev.routine&&<span>{ev.title}{(ev.repeat&&ev.repeat!=="none"||ev.reminder!=null)&&<span className="ev-flags">{ev.repeat&&ev.repeat!=="none"&&<Icon name="repeat" size={10}/>}{ev.reminder!=null&&<Icon name="bell" size={10}/>}</span>}{ev.endHour!=null&&<span className="ev-time-tag"> · {String(ev.hour).padStart(2,"0")}:{String(ev.min).padStart(2,"0")}–{String(ev.endHour).padStart(2,"0")}:{String(ev.endMin).padStart(2,"0")}</span>}</span>}
+                              <button className="edel" onClick={e=>{e.stopPropagation();askDelEv(ev0,selStr);}}><Icon name="x" size={12}/></button>
                             </div>
                           );
                         })}
@@ -1093,7 +1279,7 @@ function App(){
                       <div key={`t${h}`} className="wtl">{String(h).padStart(2,"0")}</div>,
                       ...wkDays.map((d,i)=>{
                         const ds=dStr(d);
-                        const ev=events.find(e=>e.hour===h&&occursOn(e,ds));
+                        const ev=shownEvents.find(e=>e.hour===h&&occursOn(e,ds));
                         const c=ev?colCfg(ev.color):null;
                         return(
                           <div key={`c${h}${i}`} className="wcell" onClick={()=>{setCurDate(d);setCalView("day");}}>
@@ -1137,6 +1323,65 @@ function App(){
                 </div>
               </div>
             )}
+
+            <div className="wk-card">
+              <div className="wk-title">Ma semaine type</div>
+              <div className="wk-day">
+                <button className="wk-arrow" aria-label="Jour précédent" onClick={()=>setWkOff(o=>o-1)}>◀</button>
+                <div>
+                  <div className="wk-day-name">{wkIsToday?"Aujourd'hui":wkDate.toLocaleDateString("fr-FR",{weekday:"long"})}</div>
+                  <div className="wk-day-sub">{wkDate.toLocaleDateString("fr-FR",{weekday:wkIsToday?"long":undefined,day:"numeric",month:"long"})}</div>
+                </div>
+                <button className="wk-arrow" aria-label="Jour suivant" onClick={()=>setWkOff(o=>o+1)}>▶</button>
+              </div>
+              {!wkIsToday&&<button className="routine-toggle" style={{marginBottom:16}} onClick={()=>setWkOff(0)}>Revenir à aujourd'hui</button>}
+              {isSoftDay(wkDs)&&<div className="soft-banner" style={{fontSize:15}}><div className="art-badge" style={{width:36,height:36}}><Icon name="flower" size={18}/></div><span>Jour doux : prends soin de toi</span></div>}
+
+              <div className="wk-label">Mes 3 priorités du jour</div>
+              {[0,1,2].map(i=><input key={wkDs+i} className="wk-prio" placeholder={`Priorité ${i+1}`} value={wkPrios[i]||""} onChange={e=>setPrio(i,e.target.value)}/>)}
+
+              {wkIsToday&&wkTasks.length>0&&(
+                <div className="wk-progress">
+                  <div className="wk-bar"><div className="wk-bar-fill" style={{width:`${Math.round(wkDoneCount/wkTasks.length*100)}%`}}/></div>
+                  <span>{wkDoneCount}/{wkTasks.length}</span>
+                </div>
+              )}
+              {!wkIsToday&&<div style={{height:12}}/>}
+              {wkMoments.length===0&&<div style={{fontSize:15,color:"#aaa",padding:"8px 0"}}>Pas de moment de routine ce jour-là.</div>}
+              {wkMoments.map(m=>{
+                const key=m.rkey||String(m.id),on=wkDone.includes(key),canCheck=wkIsToday&&!m.free;
+                return(
+                  <div key={m.id} className={`wk-row${m.free?" free":""}${canCheck?" tap":""}${canCheck&&on?" done":""}`} onClick={canCheck?()=>toggleWk(key):undefined}>
+                    <div className="wk-time">{m.noTime?"":`${m.hour}h${m.min?String(m.min).padStart(2,"0"):""}`}</div>
+                    <div className="art-badge routine" style={{width:38,height:38}}><Icon name={m.art} size={19}/></div>
+                    <div className="wk-text">{m.title}{m.note&&<span className="wk-note">{m.note}</span>}</div>
+                    {canCheck&&<div className={`wk-check${on?" on":""}`}>{on&&<Icon name="tick" size={15} strokeWidth={2.6}/>}</div>}
+                  </div>
+                );
+              })}
+              {wkWeekend&&(
+                <div style={{marginTop:14}}>
+                  <div className="wk-label">Si j'en ai envie</div>
+                  {ROUTINE_WEEKEND_EXTRAS.map(x=>(
+                    <div key={x.title} className="wk-row">
+                      <div className="wk-time"/>
+                      <div className="art-badge routine" style={{width:38,height:38}}><Icon name={x.art} size={19}/></div>
+                      <div className="wk-text">{x.title}<span className="wk-note">{x.note}</span></div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="away-card">
+              <div className="art-badge" style={{width:52,height:52}}><Icon name="suitcase" size={26}/></div>
+              <div style={{flex:1,minWidth:0}}>
+                <div className="away-title">On n'est pas là ce week-end ?</div>
+                <div className="away-line"><span className="away-num">1</span><span>Pendant le batch cooking, on fait toujours 2 portions de plus à congeler.</span></div>
+                <div className="away-line"><span className="away-num">2</span><span>On garde un stock de base : pâtes, riz, œufs, conserves, surgelés.</span></div>
+                <div className="away-line" style={{marginBottom:0}}><span className="away-num">3</span><span>Congélateur vide ? Mini batch cooking d'1h le lundi soir.</span></div>
+              </div>
+            </div>
           </div>
         )}
 
@@ -1504,7 +1749,7 @@ function App(){
       {modal&&(
         <div className="overlay" onClick={()=>setModal(null)}>
           <div className="modal" onClick={e=>e.stopPropagation()}>
-            <div className="mod-title">{modal.mode==="add"?"Nouvel événement":"Modifier"}</div>
+            <div className="mod-title">{modal.mode==="add"?"Nouvel événement":"Modifier"}{modal.mode==="edit"&&modal.ev.routine&&<span className="r-tag" style={{marginLeft:8,verticalAlign:"middle",background:"#eef1e8"}}>Routine</span>}</div>
             <input className="minput" placeholder="Titre" value={form.title} onChange={e=>setForm({...form,title:e.target.value})}/>
             <div style={{fontSize:10,color:"#bbb",letterSpacing:".4px",marginBottom:5}}>Début</div>
             <div style={{display:"flex",gap:7,marginBottom:9}}>
@@ -1517,7 +1762,7 @@ function App(){
               <input className="minput" style={{flex:1}} type="number" min="0" max="59" placeholder="Min" value={form.endMin} onChange={e=>setForm({...form,endMin:e.target.value})}/>
             </div>
             <div style={{fontSize:10,color:"#bbb",letterSpacing:".4px",marginBottom:7}}>Couleur</div>
-            <div className="cpick">{COLORS.map(c=><div key={c.key} className={`cdot ${form.color===c.key?"sel":""}`} style={{background:c.hex}} onClick={()=>setForm({...form,color:c.key})}/>)}</div>
+            <div className="cpick">{COLORS.filter(c=>c.key!=="routine"||form.color==="routine").map(c=><div key={c.key} className={`cdot ${form.color===c.key?"sel":""}`} style={{background:c.hex}} onClick={()=>setForm({...form,color:c.key})}/>)}</div>
             <div style={{fontSize:10,color:"#bbb",letterSpacing:".4px",marginBottom:7,display:"flex",alignItems:"center",gap:4}}><Icon name="repeat" size={11}/> Revient</div>
             <div className="opt-pick">{REPEATS.map(r=><button key={r.key} className={`opt${(form.repeat||"none")===r.key?" sel":""}`} onClick={()=>setForm({...form,repeat:r.key})}>{r.label}</button>)}</div>
             <div style={{fontSize:10,color:"#bbb",letterSpacing:".4px",marginBottom:7,display:"flex",alignItems:"center",gap:4}}><Icon name="bell" size={11}/> Rappel</div>
