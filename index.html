@@ -213,13 +213,13 @@ const ROUTINE_DAYS={
   ],
   gym:[
     {t:"08:00",...R_WAKE},{t:"08:20",title:"Petit-déj",art:"breakfast"},
-    {t:"08:45",title:"Douche et préparation",art:"droplet"},
-    {t:"09:30",title:"Travail",art:"laptop",kind:"work"},
+    {t:"09:00",title:"Salle avec mon copain",art:"dumbbell",kind:"gym"},
+    {t:"10:30",title:"Douche et préparation",art:"droplet"},
+    {t:"11:15",title:"Travail",art:"laptop",kind:"work"},
     {t:"12:30",title:"Déjeuner",art:"plate"},
-    {t:"14:00",title:"Travail si besoin",art:"laptop",kind:"work"},
-    {a:"15:30",title:"Temps libre",note:"Après le travail",art:"feather",free:true},
-    {t:"16:30",title:"Salle avec mon copain",art:"dumbbell",kind:"gym"},
-    R_FREE("18:00"),...R_COMMON_EVENING,R_FREE("20:45"),...R_NIGHT,
+    {t:"14:00",title:"Travail",art:"laptop",kind:"work"},
+    {a:"17:00",title:"Temps libre",note:"Après le travail",art:"feather",free:true},
+    ...R_COMMON_EVENING,R_FREE("20:45"),...R_NIGHT,
   ],
   sat:[
     {a:"09:00",title:"Réveil libre",art:"sunrise"},
@@ -254,7 +254,7 @@ const ROUTINE_WEEKEND_EXTRAS=[
 // Les jours de règles, ces moments s'adoucissent (affichage seulement : rien n'est modifié)
 const SOFT_MOMENTS={sport:{title:"Pilates ou yoga 20 min",note:"",art:"yogamat"},gym:{title:"Pilates ou yoga à la maison",note:"",art:"yogamat"},work:{title:"Travail à mon rythme",art:"laptop"}};
 // Ajoute les moments manquants (clé rkey) : jamais de doublon, rien d'existant n'est touché.
-function withRoutine(events,today=new Date()){
+function withRoutine(events,today=new Date(),only=null){
   const have=new Set(events.filter(e=>e.rkey).map(e=>e.rkey));
   const mon=new Date(today.getFullYear(),today.getMonth(),today.getDate()-((today.getDay()+6)%7));
   const added=[];let n=0;
@@ -263,7 +263,7 @@ function withRoutine(events,today=new Date()){
     for(const m of ROUTINE_DAYS[ROUTINE_WEEK[wd]]){
       const time=m.t||m.a,[h,mi]=time.split(":").map(Number);
       const rkey=`${wd}-${time}-${m.title}`;
-      if(have.has(rkey))continue;
+      if(have.has(rkey)||(only&&!only(wd,rkey)))continue;
       have.add(rkey);
       added.push({id:Date.now()*100+(n++),date:dStr(d),hour:h,min:mi,endHour:null,endMin:null,
         title:m.title,note:m.note||"",color:"routine",repeat:"weekly",reminder:(m.t&&!m.free)?5:null,
@@ -271,6 +271,13 @@ function withRoutine(events,today=new Date()){
     }
   }
   return [...events,...added];
+}
+// Lundi et jeudi : la salle passe le matin. On retire seulement les anciens moments qui changent
+// (les moments identiques sont gardés avec leurs réglages) puis on ajoute les nouveaux ; les autres jours ne bougent pas.
+const GYM_V1_REMOVED=["08:45-Douche et préparation","09:30-Travail","14:00-Travail si besoin","15:30-Temps libre","16:30-Salle avec mon copain","18:00-Temps libre"];
+function migrateGymMorning(events,today=new Date()){
+  const old=new Set([1,4].flatMap(wd=>GYM_V1_REMOVED.map(k=>`${wd}-${k}`)));
+  return withRoutine(events.filter(e=>!(e.routine&&old.has(e.rkey))),today,wd=>wd===1||wd===4);
 }
 function sameDay(a,b){return a.getFullYear()===b.getFullYear()&&a.getMonth()===b.getMonth()&&a.getDate()===b.getDate();}
 function getMonDay(d){const day=d.getDay();return day===0?6:day-1;}
@@ -736,7 +743,8 @@ function App(){
   const[events,setEvents]=useState(()=>{
     const evs=load("ml_events",DEF_EVENTS).map(e=>({...e,title:noEmoji(e.title)}));
     // Ma routine est ajoutée une seule fois ; ensuite on n'y touche plus (modifs et suppressions gardées)
-    return load("ml_routine_v1",false)===true?evs:withRoutine(evs);
+    if(load("ml_routine_v1",false)!==true)return withRoutine(evs);
+    return load("ml_routine_v2",false)===true?evs:migrateGymMorning(evs);
   });
   const[routineHidden,setRoutineHidden]=useState(()=>load("ml_routine_hidden",false)===true);
   const[wkOff,setWkOff]=useState(0);
@@ -796,7 +804,7 @@ function App(){
   const touchRef=useRef({x:0,y:0});
 
   useEffect(()=>{save("ml_events",events);},[events]);
-  useEffect(()=>{save("ml_routine_v1",true);},[]);
+  useEffect(()=>{save("ml_routine_v1",true);save("ml_routine_v2",true);},[]);
   useEffect(()=>{save("ml_routine_hidden",routineHidden);},[routineHidden]);
   useEffect(()=>{save("ml_week_prio",wkPrio);},[wkPrio]);
   useEffect(()=>{save("ml_week_checks",wkChecks);},[wkChecks]);
