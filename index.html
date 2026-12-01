@@ -195,7 +195,6 @@ const R_COMMON_EVENING=[
   {t:"20:15",title:"Penthouse Tour",art:"broom"},
 ];
 const R_NIGHT=[
-  {t:"22:00",title:"Magnésium",art:"pills"},
   {t:"22:15",title:"Téléphone posé + soins du soir",note:"10 min",art:"phonebottle"},
   {t:"22:30",title:"Au lit",note:"Dodo à 23h",art:"moon"},
 ];
@@ -279,6 +278,8 @@ function migrateGymMorning(events,today=new Date()){
   const old=new Set([1,4].flatMap(wd=>GYM_V1_REMOVED.map(k=>`${wd}-${k}`)));
   return withRoutine(events.filter(e=>!(e.routine&&old.has(e.rkey))),today,wd=>wd===1||wd===4);
 }
+// Le planning est un emploi du temps : aucune cure ni aucun complément (le magnésium est retiré de tous les jours).
+function removeSupplementMoments(events){return events.filter(e=>!(e.routine&&/-22:00-Magnésium$/.test(e.rkey||"")));}
 function sameDay(a,b){return a.getFullYear()===b.getFullYear()&&a.getMonth()===b.getMonth()&&a.getDate()===b.getDate();}
 function getMonDay(d){const day=d.getDay();return day===0?6:day-1;}
 function getDIM(y,m){return new Date(y,m+1,0).getDate();}
@@ -744,7 +745,8 @@ function App(){
     const evs=load("ml_events",DEF_EVENTS).map(e=>({...e,title:noEmoji(e.title)}));
     // Ma routine est ajoutée une seule fois ; ensuite on n'y touche plus (modifs et suppressions gardées)
     if(load("ml_routine_v1",false)!==true)return withRoutine(evs);
-    return load("ml_routine_v2",false)===true?evs:migrateGymMorning(evs);
+    const v2=load("ml_routine_v2",false)===true?evs:migrateGymMorning(evs);
+    return load("ml_routine_v3",false)===true?v2:removeSupplementMoments(v2);
   });
   const[routineHidden,setRoutineHidden]=useState(()=>load("ml_routine_hidden",false)===true);
   const[wkOff,setWkOff]=useState(0);
@@ -804,7 +806,7 @@ function App(){
   const touchRef=useRef({x:0,y:0});
 
   useEffect(()=>{save("ml_events",events);},[events]);
-  useEffect(()=>{save("ml_routine_v1",true);save("ml_routine_v2",true);},[]);
+  useEffect(()=>{save("ml_routine_v1",true);save("ml_routine_v2",true);save("ml_routine_v3",true);},[]);
   useEffect(()=>{save("ml_routine_hidden",routineHidden);},[routineHidden]);
   useEffect(()=>{save("ml_week_prio",wkPrio);},[wkPrio]);
   useEffect(()=>{save("ml_week_checks",wkChecks);},[wkChecks]);
