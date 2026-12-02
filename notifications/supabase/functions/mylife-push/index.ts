@@ -4,7 +4,8 @@
 //   même quand l'appli est fermée.
 // Il parle directement à la base (SUPABASE_DB_URL, fourni par Supabase) et s'installe tout seul
 // au premier appel : tables mylife_*, clés des notifications, passage chaque minute.
-// Rien n'est partagé avec Serelys.
+// Il garde aussi les données de My Life de chaque compte (synchronisation entre téléphone et ordinateur).
+// Seule la connexion (compte Supabase) est commune avec Serelys : aucune donnée n'est partagée.
 
 import postgres from 'npm:postgres@3.4.4';
 import * as webpush from 'jsr:@negrel/webpush@0.5.0';
@@ -45,12 +46,23 @@ async function install() {
       primary key (device_id, key));
     create index if not exists mylife_reminders_due on public.mylife_reminders (fire_at) where not sent;
     create table if not exists public.mylife_system (k text primary key, v jsonb);
+    -- Synchronisation : une ligne par compte et par donnée de l'appli (événements, cycle, cure…)
+    create table if not exists public.mylife_data (
+      user_id uuid not null,
+      key text not null,
+      value jsonb not null,
+      updated_at timestamptz not null default now(),
+      primary key (user_id, key));
+    -- Les rappels d'un compte vont à tous ses téléphones
+    alter table public.mylife_devices add column if not exists user_id uuid;
+    create index if not exists mylife_devices_user on public.mylife_devices (user_id);
+    alter table public.mylife_data enable row level security;
     alter table public.mylife_devices enable row level security;
     alter table public.mylife_reminders enable row level security;
     alter table public.mylife_system enable row level security;
     do $$ begin
       if exists (select 1 from pg_roles where rolname = 'anon') then
-        revoke all on public.mylife_devices, public.mylife_reminders, public.mylife_system from anon, authenticated;
+        revoke all on public.mylife_devices, public.mylife_reminders, public.mylife_system, public.mylife_data from anon, authenticated;
       end if;
     end $$;
     insert into public.mylife_system (k, v)
@@ -109,6 +121,30 @@ async function appServer() {
   return serverCache;
 }
 
+// ── Connexion : on vérifie le jeton auprès de Supabase (et le code de double vérification s'il est activé)
+const authCache = new Map<string, { id: string; at: number }>();
+function jwtPayload(token: string) {
+  try { return JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))); } catch { return {}; }
+}
+async function userFrom(req: Request): Promise<{ id: string } | { error: string }> {
+  const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+  if (!token || token.split('.').length !== 3) return { error: 'Connexion requise.' };
+  const hit = authCache.get(token);
+  if (hit && Date.now() - hit.at < 60_000) return { id: hit.id };
+  const base = (Deno.env.get('SUPABASE_URL') || '').replace(/\/$/, '');
+  const r = await fetch(`${base}/auth/v1/user`, { headers: { apikey: Deno.env.get('SUPABASE_ANON_KEY') || '', Authorization: `Bearer ${token}` } });
+  if (!r.ok) return { error: 'Connexion expirée : reconnecte-toi.' };
+  const user = await r.json();
+  const mfa = (user.factors || []).some((f: any) => f.status === 'verified');
+  if (mfa && jwtPayload(token).aal !== 'aal2') return { error: 'Code de vérification requis.' };
+  if (authCache.size > 200) authCache.clear();
+  authCache.set(token, { id: user.id, at: Date.now() });
+  return { id: user.id };
+}
+const DATA_KEY = /^ml_[a-z0-9_]{1,40}$/;
+const NOT_SYNCED = new Set(['ml_push_on']);
+const MAX_VALUE_BYTES = 2_000_000;
+
 // Un téléphone est reconnu par l'adresse de son abonnement aux notifications (jamais affichée).
 async function deviceId(endpoint: string) {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(endpoint));
@@ -138,12 +174,14 @@ async function forgetDevice(id: string) {
   await sql`delete from public.mylife_devices where id = ${id}`;
 }
 
-async function sync(body: any) {
-  if (!validSubscription(body.subscription)) return json({ error: 'Abonnement aux notifications invalide.' }, 400);
+// Rappels : sans compte, pour ce téléphone ; avec un compte, pour tous les téléphones du compte
+// (un événement ajouté sur l'ordinateur sonne aussi sur le téléphone).
+async function sync(body: any, userId: string | null) {
+  const hasSub = validSubscription(body.subscription);
+  if (!hasSub && !userId) return json({ error: 'Abonnement aux notifications invalide.' }, 400);
   const list = Array.isArray(body.reminders) ? body.reminders.slice(0, MAX_REMINDERS) : [];
-  const id = await deviceId(body.subscription.endpoint);
   const now = Date.now();
-  const rows: any[] = [];
+  const clean: any[] = [];
   const seen = new Set<string>();
   for (const r of list) {
     const at = Date.parse(r?.at);
@@ -151,18 +189,54 @@ async function sync(body: any) {
     const key = r.key.slice(0, 120);
     if (seen.has(key)) continue;
     seen.add(key);
-    rows.push({ device_id: id, key, fire_at: new Date(at), title: String(r.title || 'My Life').slice(0, 120), body: String(r.body || '').slice(0, 200) });
+    clean.push({ key, fire_at: new Date(at), title: String(r.title || 'My Life').slice(0, 120), body: String(r.body || '').slice(0, 200) });
   }
+  let devices: string[] = [];
   await sql.begin(async (tx: any) => {
-    await tx`insert into public.mylife_devices (id, subscription, updated_at) values (${id}, ${tx.json(body.subscription)}, now())
-             on conflict (id) do update set subscription = excluded.subscription, updated_at = now()`;
-    // On remplace les rappels pas encore envoyés ; ceux déjà envoyés restent pour ne jamais les renvoyer.
-    await tx`delete from public.mylife_reminders where device_id = ${id} and (not sent or fire_at < now() - interval '3 days')`;
-    if (rows.length) {
-      await tx`insert into public.mylife_reminders ${tx(rows, 'device_id', 'key', 'fire_at', 'title', 'body')} on conflict (device_id, key) do nothing`;
+    if (hasSub) {
+      const id = await deviceId(body.subscription.endpoint);
+      await tx`insert into public.mylife_devices (id, subscription, updated_at, user_id) values (${id}, ${tx.json(body.subscription)}, now(), ${userId})
+               on conflict (id) do update set subscription = excluded.subscription, updated_at = now(), user_id = coalesce(excluded.user_id, mylife_devices.user_id)`;
+      devices.push(id);
+    }
+    if (userId) {
+      const rows = await tx`select id from public.mylife_devices where user_id = ${userId}`;
+      devices = [...new Set([...devices, ...rows.map((r: any) => r.id)])];
+    }
+    for (const id of devices) {
+      // On remplace les rappels pas encore envoyés ; ceux déjà envoyés restent pour ne jamais les renvoyer.
+      await tx`delete from public.mylife_reminders where device_id = ${id} and (not sent or fire_at < now() - interval '3 days')`;
+      if (clean.length) {
+        const rows = clean.map((r) => ({ device_id: id, ...r }));
+        await tx`insert into public.mylife_reminders ${tx(rows, 'device_id', 'key', 'fire_at', 'title', 'body')} on conflict (device_id, key) do nothing`;
+      }
     }
   });
-  return json({ ok: true, count: rows.length });
+  return json({ ok: true, count: clean.length, devices: devices.length });
+}
+
+// ── Données synchronisées du compte ─────────────────────────────────────────────────────────
+async function dataList(userId: string) {
+  const rows = await sql`select key, updated_at from public.mylife_data where user_id = ${userId}`;
+  return json({ ok: true, items: rows.map((r: any) => ({ key: r.key, updated_at: new Date(r.updated_at).toISOString() })) });
+}
+async function dataGet(userId: string, keys: unknown) {
+  const ks = (Array.isArray(keys) ? keys : []).filter((k) => typeof k === 'string' && DATA_KEY.test(k)).slice(0, 100);
+  if (!ks.length) return json({ ok: true, items: [] });
+  const rows = await sql`select key, value, updated_at from public.mylife_data where user_id = ${userId} and key in ${sql(ks)}`;
+  return json({ ok: true, items: rows.map((r: any) => ({ key: r.key, value: r.value, updated_at: new Date(r.updated_at).toISOString() })) });
+}
+async function dataPut(userId: string, items: unknown) {
+  const list = (Array.isArray(items) ? items : []).slice(0, 100);
+  const out: { key: string; updated_at: string }[] = [];
+  for (const it of list as any[]) {
+    if (!it || typeof it.key !== 'string' || !DATA_KEY.test(it.key) || NOT_SYNCED.has(it.key) || it.value === undefined) continue;
+    if (JSON.stringify(it.value).length > MAX_VALUE_BYTES) return json({ error: 'Donnée trop grande.' }, 413);
+    const [row] = await sql`insert into public.mylife_data (user_id, key, value, updated_at) values (${userId}, ${it.key}, ${sql.json(it.value)}, now())
+      on conflict (user_id, key) do update set value = excluded.value, updated_at = now() returning key, updated_at`;
+    out.push({ key: row.key, updated_at: new Date(row.updated_at).toISOString() });
+  }
+  return json({ ok: true, items: out });
 }
 
 async function cron() {
@@ -195,7 +269,19 @@ Deno.serve(async (req) => {
 
     if (action === 'vapid') return json({ publicKey: await webpush.exportApplicationServerKey(await vapidKeys()) });
     if (action === 'ping') return json({ ok: true, at: new Date().toISOString(), ...state });
-    if (action === 'sync') return await sync(body);
+    if (action === 'sync') {
+      const hasAuth = !!req.headers.get('Authorization');
+      const u = hasAuth ? await userFrom(req) : null;
+      if (u && 'error' in u && !validSubscription(body.subscription)) return json({ error: u.error }, 401);
+      return await sync(body, u && 'id' in u ? u.id : null);
+    }
+    if (action === 'data_list' || action === 'data_get' || action === 'data_put') {
+      const u = await userFrom(req);
+      if ('error' in u) return json({ error: u.error }, 401);
+      if (action === 'data_list') return await dataList(u.id);
+      if (action === 'data_get') return await dataGet(u.id, body.keys);
+      return await dataPut(u.id, body.items);
+    }
     if (action === 'test') {
       if (!validSubscription(body.subscription)) return json({ error: 'Abonnement aux notifications invalide.' }, 400);
       const ok = await send(body.subscription, { title: 'My Life', body: 'Les notifications sont activées : tes rappels arriveront ici.', tag: 'test' });
