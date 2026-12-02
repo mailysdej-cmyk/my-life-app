@@ -18,6 +18,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<script src="vendor/supabase.js"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
 html,body{height:100%;overflow:hidden;}
@@ -128,10 +129,10 @@ const MYLIFE_PUSH_URL="https://hvmfcvjkzgsojijqdqtq.supabase.co/functions/v1/myl
 const pushSupported=()=>"serviceWorker"in navigator&&"PushManager"in window&&"Notification"in window;
 const isIOS=()=>/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
 const isStandalone=()=>window.matchMedia("(display-mode: standalone)").matches||navigator.standalone===true;
-async function pushCall(body){
+async function pushCall(body,token){
   if(!MYLIFE_PUSH_URL)throw new Error("Les notifications ne sont pas encore installées (étape à finir côté serveur).");
   let r;
-  try{r=await fetch(MYLIFE_PUSH_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});}
+  try{r=await fetch(MYLIFE_PUSH_URL,{method:"POST",headers:token?{"Content-Type":"application/json","Authorization":`Bearer ${token}`}:{"Content-Type":"application/json"},body:JSON.stringify(body)});}
   catch(e){throw new Error("Pas de connexion internet : réessaie dans un moment.");}
   const j=await r.json().catch(()=>({}));
   if(!r.ok)throw new Error(j.error||"Le service des rappels ne répond pas.");
@@ -355,7 +356,96 @@ const HABIT_ACCENT={
 
 // LocalStorage helpers
 function load(key,def){try{const v=localStorage.getItem(key);return v?JSON.parse(v):def;}catch{return def;}}
-function save(key,val){try{localStorage.setItem(key,JSON.stringify(val));}catch{}}
+function save(key,val){
+  try{
+    const txt=JSON.stringify(val),prev=localStorage.getItem(key);
+    localStorage.setItem(key,txt);
+    if(prev!==txt&&isSyncedKey(key))Sync.markDirty(key);
+  }catch{}
+}
+// ── Synchronisation entre appareils (téléphone, ordinateur) ─────────────────────────────────
+// Connexion avec un compte Supabase ; les données passent par le programme en ligne de My Life
+// (dossier notifications/). Chaque donnée de l'appli (ml_…) est gardée à jour : la plus récente gagne.
+const SB_URL="https://hvmfcvjkzgsojijqdqtq.supabase.co";
+const SB_ANON="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imh2bWZjdmpremdzb2ppanFkcXRxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI0ODEwNzMsImV4cCI6MjEwODA1NzA3M30.h6ZFOPWescK9qSMEzXwMfHhjtwHUP1ZSsor94eayTRQ";
+const NOT_SYNCED_KEYS=["ml_push_on"];
+const isSyncedKey=k=>/^ml_[a-z0-9_]+$/.test(k)&&!k.startsWith("ml_sync_")&&!NOT_SYNCED_KEYS.includes(k);
+const Sync={
+  client:null,user:null,email:"",status:"off",lastSync:null,listeners:new Set(),timer:null,busy:false,
+  dirty:load("ml_sync_dirty",{}),seen:load("ml_sync_seen",{}),
+  sb(){
+    if(!this.client&&window.supabase)this.client=window.supabase.createClient(SB_URL,SB_ANON,{auth:{storageKey:"mylife-auth",persistSession:true,autoRefreshToken:true}});
+    return this.client;
+  },
+  emit(){this.listeners.forEach(f=>{try{f();}catch(e){}});},
+  persist(){try{localStorage.setItem("ml_sync_dirty",JSON.stringify(this.dirty));localStorage.setItem("ml_sync_seen",JSON.stringify(this.seen));}catch(e){}},
+  markDirty(k){this.dirty[k]=Date.now();this.persist();if(this.user){clearTimeout(this.timer);this.timer=setTimeout(()=>this.run(),2000);}},
+  async token(){
+    const sb=this.sb();if(!sb)return null;
+    try{const{data}=await sb.auth.getSession();return data.session?data.session.access_token:null;}catch(e){return null;}
+  },
+  async api(body){const t=await this.token();if(!t)throw new Error("Connexion expirée : reconnecte-toi.");return pushCall(body,t);},
+  localKeys(){const out=[];try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(isSyncedKey(k))out.push(k);}}catch(e){}return out;},
+  // Au démarrage : session déjà ouverte sur cet appareil ?
+  async init(){
+    const sb=this.sb();if(!sb)return;
+    try{
+      const{data}=await sb.auth.getSession();
+      const s=data.session;
+      if(!s||load("ml_sync_user",null)!==s.user.id)return;
+      const{data:aal}=await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+      if(aal&&aal.nextLevel==="aal2"&&aal.currentLevel!=="aal2")return;
+      this.user=s.user.id;this.email=s.user.email||"";this.status="ok";this.emit();
+      await this.run();
+    }catch(e){}
+  },
+  // Envoie ce qui a changé ici, puis récupère ce qui a changé ailleurs
+  async run(){
+    if(!this.user||this.busy)return;
+    this.busy=true;this.status="busy";this.emit();
+    let changed=false;
+    try{
+      const keys=Object.keys(this.dirty);
+      if(keys.length){
+        const snap={...this.dirty};
+        const items=keys.map(k=>{try{const v=localStorage.getItem(k);return v==null?null:{key:k,value:JSON.parse(v)};}catch(e){return null;}}).filter(Boolean);
+        for(let i=0;i<items.length;i+=20){
+          const r=await this.api({action:"data_put",items:items.slice(i,i+20)});
+          for(const it of r.items){this.seen[it.key]=it.updated_at;if(this.dirty[it.key]===snap[it.key])delete this.dirty[it.key];}
+        }
+        this.persist();
+      }
+      const list=await this.api({action:"data_list"});
+      const need=list.items.filter(it=>this.seen[it.key]!==it.updated_at&&!this.dirty[it.key]).map(it=>it.key);
+      for(let i=0;i<need.length;i+=20){
+        const r=await this.api({action:"data_get",keys:need.slice(i,i+20)});
+        for(const it of r.items){if(this.dirty[it.key])continue;localStorage.setItem(it.key,JSON.stringify(it.value));this.seen[it.key]=it.updated_at;changed=true;}
+      }
+      this.persist();
+      this.status="ok";this.lastSync=new Date();
+    }catch(e){this.status="error";this.error=e.message||String(e);}
+    this.busy=false;this.emit();
+    if(changed)Sync.onRemoteChange();
+  },
+  onRemoteChange(){},
+  // Première connexion de cet appareil : quelles données garder ?
+  async firstLink(choice){
+    if(choice==="account"){
+      this.dirty={};this.seen={};this.persist();
+    }else{
+      this.dirty={};this.localKeys().forEach(k=>{this.dirty[k]=Date.now();});this.seen={};this.persist();
+    }
+    try{localStorage.setItem("ml_sync_user",JSON.stringify(this.user));}catch(e){}
+    await this.run();
+    if(choice==="account")Sync.onRemoteChange(true);
+  },
+  async signOut(){
+    try{await this.sb().auth.signOut();}catch(e){}
+    this.user=null;this.email="";this.status="off";this.dirty={};this.seen={};this.persist();
+    try{localStorage.removeItem("ml_sync_user");}catch(e){}
+    this.emit();
+  },
+};
 
 const DEF_EVENTS=[
   {id:1,date:dStr(TODAY),hour:8,min:0,title:"Crèche travail",color:"pink"},
@@ -670,6 +760,46 @@ const css=`
 .btn-row-panel{display:flex;justify-content:space-between;gap:8px;margin-bottom:12px;}
 .btn-row-item{flex:1;display:flex;flex-direction:column;align-items:center;gap:5px;background:white;border-radius:20px;padding:12px 4px;box-shadow:5px 5px 12px rgba(107,69,48,0.14),-4px -4px 10px rgba(255,255,255,0.9);cursor:pointer;}
 .btn-row-circle{width:34px;height:34px;border-radius:50%;background:radial-gradient(circle at 32% 28%,rgba(255,255,255,0.9),${BLUSH} 60%,${GOLD} 100%);box-shadow:inset -2px -2px 4px rgba(74,40,23,0.15);}
+.acct-btn{position:relative;width:34px;height:34px;border-radius:50%;border:1.5px solid ${BLUSH};background:white;color:${MAUVE};display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;}
+.acct-dot{position:absolute;right:-1px;top:-1px;width:10px;height:10px;border-radius:50%;border:2px solid white;}
+.acct-text{font-size:15px;line-height:1.5;color:#8a7a6a;text-align:center;margin-bottom:16px;}
+.acct-input{width:100%;padding:13px 15px;border:1.5px solid ${BLUSH};border-radius:18px;background:${CREAM};font-family:'Jost',sans-serif;font-size:16px;color:${DARK};margin-bottom:10px;outline:none;}
+.acct-input:focus{border-color:${R};}
+.acct-choice{width:100%;text-align:left;padding:14px 16px;border-radius:20px;border:1.5px solid ${BLUSH};background:${CREAM};margin-bottom:10px;cursor:pointer;font-family:'Jost',sans-serif;}
+.acct-choice b{display:block;font-size:16px;color:${DARK};font-weight:600;margin-bottom:3px;}
+.acct-choice span{font-size:13.5px;color:#9a8a7a;line-height:1.4;}
+.acct-link{display:block;margin:12px auto 0;background:none;border:none;color:${MAUVE};font-family:'Jost',sans-serif;font-size:14px;text-decoration:underline;cursor:pointer;}
+.desk-only{display:none;}
+.dash-card{background:white;border-radius:24px;padding:18px;box-shadow:0 2px 8px rgba(107,69,48,0.2);margin-bottom:16px;cursor:pointer;}
+.dash-title{display:flex;align-items:center;gap:7px;font-family:'Quicksand',sans-serif;font-weight:600;font-size:16px;color:${DARK};margin-bottom:12px;}
+.dash-big{display:flex;align-items:center;gap:12px;font-size:17px;color:${DARK};margin-bottom:12px;}
+.dash-sub{font-size:13.5px;color:#a09080;}
+@media (min-width:900px){
+  .app{max-width:1200px;}
+  .bnav{max-width:1200px;}
+  .hdr{padding:20px 32px 10px;}
+  .icon-dock{justify-content:center;gap:22px;padding:4px 32px 14px;}
+  .dock-btn{width:46px;height:46px;}
+  .scrl{padding:14px 32px 110px;}
+  .scrl>div{max-width:820px;margin:0 auto;}
+  .scrl>.home-dash,.scrl>.plan-layout{max-width:none;}
+  .home-dash{display:grid;grid-template-columns:1fr 1.15fr 1fr;grid-template-areas:"hello hello hello" "a b d" "a c d";gap:20px;align-items:start;}
+  .hd-hello{grid-area:hello;}
+  .hd-a{grid-area:a;}
+  .hd-b{grid-area:b;}
+  .hd-c{grid-area:c;}
+  .hd-d{grid-area:d;}
+  .hd-e{display:none !important;}
+  .desk-only{display:block;}
+  .plan-layout{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(340px,1fr);gap:28px;align-items:start;}
+  .plan-side{position:sticky;top:0;}
+  .plan-side .wk-card{margin-top:0;}
+  .overlay{align-items:center;}
+  .modal{border-radius:26px;max-width:480px;}
+  .wcell{height:46px;}
+  .wev{font-size:10.5px;padding:2px 4px;border-radius:5px;}
+  .update-bar{bottom:96px;}
+}
 .update-bar{position:fixed;left:50%;transform:translateX(-50%);bottom:84px;z-index:450;width:calc(100% - 32px);max-width:398px;display:flex;align-items:center;gap:10px;background:white;border:1.5px solid ${BLUSH};border-radius:20px;padding:11px 12px 11px 14px;box-shadow:0 6px 20px rgba(107,69,48,0.25);color:${DARK};font-size:14px;}
 .update-bar button{margin-left:auto;flex-shrink:0;padding:9px 14px;border:none;border-radius:999px;background:linear-gradient(135deg,${MAUVE},${R});color:white;font-family:'Jost',sans-serif;font-size:13px;cursor:pointer;}
 .toast{display:flex;align-items:center;gap:6px;white-space:nowrap;position:fixed;top:16px;left:50%;transform:translateX(-50%);background:#3a2535;color:white;padding:9px 18px;border-radius:24px;font-size:11px;letter-spacing:.4px;z-index:500;animation:toastIn .25s ease;}
@@ -712,6 +842,7 @@ function Icon({name,size=16,strokeWidth=1.8,style}){
     case "music":return(<svg {...p}><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>);
     case "bed":return(<svg {...p}><path d="M3 18.5V6.5M3 14h18v4.5M21 14v-2.5a3 3 0 0 0-3-3h-7V14"/><circle cx="7" cy="11" r="1.8"/></svg>);
     case "apple":return(<svg {...p}><path d="M12 8c-1.6-1-5-1.1-6.2 1.9-1.3 3.1.4 7.5 2.4 9.3 1.2 1.1 2.3.8 3.8.2 1.5.6 2.6.9 3.8-.2 2-1.8 3.7-6.2 2.4-9.3C17 6.9 13.6 7 12 8z"/><path d="M12 8c0-2 1-3.6 3-4.2"/></svg>);
+    case "cloud":return(<svg {...p}><path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.6 9.2 4.7 4.7 0 0 0 7 18.5z"/></svg>);
     case "sunrise":return(<svg {...p}><path d="M3 17.5h18M6.5 17.5a5.5 5.5 0 0 1 11 0"/><path d="M12 6.5v2.2M5.3 9.8l1.5 1.5M18.7 9.8l-1.5 1.5M2.8 13.8h2M19.2 13.8h2M9 20.5h6"/></svg>);
     case "breakfast":return(<svg {...p}><path d="M2.5 10.5h8v3a4 4 0 0 1-4 4h0a4 4 0 0 1-4-4z"/><path d="M10.5 11.8h.6a1.6 1.6 0 0 1 0 3.2h-.9M5 7.8c0-1 .8-1.3.8-2.3M8 7.8c0-1 .8-1.3.8-2.3"/><path d="M13 19.5c.9-3 3-4.8 5-4.8s4.1 1.8 5 4.8c-1.4.8-3.1 1.2-5 1.2s-3.6-.4-5-1.2z"/><path d="M16.3 15.2l.7 5.4M19.7 15.2l-.7 5.4"/></svg>);
     case "laptop":return(<svg {...p}><rect x="4.5" y="5" width="15" height="10.5" rx="1.8"/><path d="M2.5 18.5h19M10 18.5h4"/><path d="M12 12.6s-2.2-1.3-2.2-2.8a1.2 1.2 0 0 1 2.2-.6 1.2 1.2 0 0 1 2.2.6c0 1.5-2.2 2.8-2.2 2.8z"/></svg>);
@@ -756,7 +887,8 @@ function IconPicker({value,onChange}){
 }
 
 function App(){
-  const[tab,setTab]=useState("home");
+  const[tab,setTab]=useState(()=>window.__mlTab||"home");
+  useEffect(()=>{window.__mlTab=tab;},[tab]);
   const[calView,setCalView]=useState("day");
   const[curDate,setCurDate]=useState(new Date(TODAY));
   const[calMonth,setCalMonth]=useState({y:TODAY.getFullYear(),m:TODAY.getMonth()});
@@ -850,6 +982,11 @@ function App(){
   },[]);
 
   const[updateReady,setUpdateReady]=useState(false);
+  const[syncTick,setSyncTick]=useState(0);
+  useEffect(()=>{const f=()=>setSyncTick(t=>t+1);Sync.listeners.add(f);return()=>Sync.listeners.delete(f);},[]);
+  const syncUser=Sync.user;
+  const[accountOpen,setAccountOpen]=useState(false);
+  const[acc,setAcc]=useState({email:"",pw:"",code:"",step:"login",busy:false,err:"",mode:"in"});
   // Vérifie à l'ouverture, au retour sur l'appli et toutes les 30 minutes
   useEffect(()=>{
     const check=()=>newVersionAvailable().then(v=>{if(v)setUpdateReady(true);});
@@ -859,31 +996,79 @@ function App(){
     document.addEventListener("visibilitychange",onVis);
     return()=>{clearInterval(iv);document.removeEventListener("visibilitychange",onVis);};
   },[]);
+  const accErr=e=>{
+    const m=String(e&&e.message||e||"");
+    if(/Invalid login credentials/i.test(m))return"Adresse ou mot de passe incorrect.";
+    if(/Email not confirmed/i.test(m))return"Confirme d'abord ton adresse : ouvre le mail reçu.";
+    if(/Invalid TOTP|code/i.test(m))return"Code incorrect. Réessaie.";
+    if(/Failed to fetch|NetworkError/i.test(m))return"Pas de connexion internet.";
+    return m||"Ça n'a pas marché. Réessaie.";
+  };
+  const accAfterLogin=async()=>{
+    const sb=Sync.sb();
+    const{data:aal}=await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+    if(aal&&aal.nextLevel==="aal2"&&aal.currentLevel!=="aal2"){setAcc(a=>({...a,step:"code",busy:false,err:""}));return;}
+    const{data}=await sb.auth.getSession();
+    Sync.user=data.session.user.id;Sync.email=data.session.user.email||"";Sync.status="ok";Sync.emit();
+    if(load("ml_sync_user",null)===Sync.user){await Sync.run();setAcc(a=>({...a,step:"done",busy:false}));return;}
+    const list=await Sync.api({action:"data_list"});
+    if(list.items.length===0){await Sync.firstLink("device");setAcc(a=>({...a,step:"done",busy:false}));showToast("Synchronisation activée");}
+    else setAcc(a=>({...a,step:"choose",busy:false,err:""}));
+  };
+  const accSubmit=async()=>{
+    const sb=Sync.sb();
+    if(!sb){setAcc(a=>({...a,err:"Pas de connexion internet."}));return;}
+    setAcc(a=>({...a,busy:true,err:""}));
+    try{
+      if(acc.step==="code"){
+        const{data}=await sb.auth.mfa.listFactors();
+        const f=(data&&data.totp||[]).find(x=>x.status==="verified");
+        const{error}=await sb.auth.mfa.challengeAndVerify({factorId:f.id,code:acc.code.trim()});
+        if(error)throw error;
+      }else if(acc.mode==="up"){
+        const{data,error}=await sb.auth.signUp({email:acc.email.trim(),password:acc.pw,options:{emailRedirectTo:location.origin+location.pathname}});
+        if(error)throw error;
+        if(!data.session){setAcc(a=>({...a,busy:false,mode:"in",err:"",step:"login",info:"Compte créé. Ouvre le mail reçu pour le confirmer, puis connecte-toi."}));return;}
+      }else{
+        const{error}=await sb.auth.signInWithPassword({email:acc.email.trim(),password:acc.pw});
+        if(error)throw error;
+      }
+      await accAfterLogin();
+    }catch(e){setAcc(a=>({...a,busy:false,err:accErr(e)}));}
+  };
+  const accChoose=async choice=>{
+    setAcc(a=>({...a,busy:true,err:""}));
+    try{await Sync.firstLink(choice);setAcc(a=>({...a,busy:false,step:"done"}));showToast("Synchronisation activée");}
+    catch(e){setAcc(a=>({...a,busy:false,err:accErr(e)}));}
+  };
+  const openAccount=()=>{setAcc(a=>({...a,step:Sync.user?"done":"login",err:"",busy:false,pw:"",code:"",info:""}));setAccountOpen(true);};
   const showToast=msg=>{setToast(msg);setTimeout(()=>setToast(null),2000);};
   useEffect(()=>{save("ml_push_on",pushOn);},[pushOn]);
   // Au démarrage : si l'iPhone a retiré l'autorisation, on repasse en « non activé »
   useEffect(()=>{if(pushOn)currentPushSub().then(sub=>{if(!sub)setPushOn(false);});},[]);
   const syncPush=async()=>{
     const sub=await currentPushSub();
-    if(!sub){setPushOn(false);return;}
-    await pushCall({action:"sync",subscription:sub.toJSON(),reminders:upcomingReminders(events,new Date(),(ev,ds)=>softEv(ev,ds).title)});
+    if(!sub&&pushOn)setPushOn(false);
+    const token=Sync.user?await Sync.token():null;
+    if(!sub&&!token)return;
+    await pushCall({action:"sync",subscription:sub?sub.toJSON():undefined,reminders:upcomingReminders(events,new Date(),(ev,ds)=>softEv(ev,ds).title)},token);
   };
   // Chaque modification des événements (et chaque ouverture de l'appli) met à jour les rappels prévus
   useEffect(()=>{
-    if(!pushOn)return;
+    if(!pushOn&&!syncUser)return;
     const t=setTimeout(()=>{syncPush().catch(()=>{});},1200);
     return()=>clearTimeout(t);
-  },[events,pushOn]);
+  },[events,pushOn,syncUser]);
   useEffect(()=>{
-    const onVis=()=>{if(document.visibilityState==="visible"&&pushOn)syncPush().catch(()=>{});};
+    const onVis=()=>{if(document.visibilityState==="visible"&&(pushOn||syncUser))syncPush().catch(()=>{});};
     document.addEventListener("visibilitychange",onVis);
     return()=>document.removeEventListener("visibilitychange",onVis);
-  },[events,pushOn]);
+  },[events,pushOn,syncUser]);
   const turnOnPush=async()=>{
     setPushBusy(true);setPushErr("");
     try{
       const sub=await enablePush();
-      await pushCall({action:"sync",subscription:sub.toJSON(),reminders:upcomingReminders(events,new Date(),(ev,ds)=>softEv(ev,ds).title)});
+      await pushCall({action:"sync",subscription:sub.toJSON(),reminders:upcomingReminders(events,new Date(),(ev,ds)=>softEv(ev,ds).title)},Sync.user?await Sync.token():null);
       await pushCall({action:"test",subscription:sub.toJSON()});
       setPushOn(true);setPushAsk(false);showToast("Notifications activées");
     }catch(e){setPushErr(e.message||String(e));}
@@ -992,6 +1177,12 @@ function App(){
     Object.keys(pr).forEach(k=>{if(k>=limit)next[k]=pr[k];});
     next[wkDs]=cur;return next;
   });
+  // Tableau de bord (ordinateur) : prochain moment de la routine et progression du jour
+  const dashMoments=events.filter(e=>e.routine&&occursOn(e,cureDay)).map(e=>softEv(e,cureDay)).sort((a,b)=>a.hour*60+a.min-(b.hour*60+b.min));
+  const dashTasks=dashMoments.filter(m=>!m.free);
+  const dashDone=dashTasks.filter(m=>wkDone.includes(m.rkey||String(m.id))).length;
+  const nowMin=new Date().getHours()*60+new Date().getMinutes();
+  const dashNext=dashTasks.find(m=>!m.noTime&&m.hour*60+m.min>=nowMin)||null;
   const toggleWk=key=>setWkChecks(cc=>{
     const cur=cc[cureDay]||[];
     const ids=cur.includes(key)?cur.filter(x=>x!==key):[...cur,key];
@@ -1166,7 +1357,10 @@ function App(){
             <div style={{fontSize:9,color:MAUVE,letterSpacing:"1.2px",textTransform:"uppercase",fontWeight:300}}>Bonjour Maïlys <Icon name="sparkles" size={10} style={{verticalAlign:"-1px"}}/></div>
             <div className="app-name">My <em>Life</em></div>
           </div>
-          <div className="today-pill">{TODAY.toLocaleDateString("fr-FR",{day:"numeric",month:"short"})}</div>
+          <div style={{display:"flex",alignItems:"center",gap:9}}>
+            <button className="acct-btn" onClick={openAccount} aria-label="Mon compte et synchronisation"><Icon name="cloud" size={17}/>{syncUser&&<span className="acct-dot" style={{background:Sync.status==="error"?"#e08a7a":"#9aab8c"}}/>}</button>
+            <div className="today-pill">{TODAY.toLocaleDateString("fr-FR",{day:"numeric",month:"short"})}</div>
+          </div>
         </div>
       </div>
 
@@ -1179,13 +1373,13 @@ function App(){
       <div className="scrl" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
 
         {tab==="home"&&(
-          <div>
-            <div style={{textAlign:"center",padding:"4px 0 14px"}}>
+          <div className="home-dash">
+            <div className="hd-hello" style={{textAlign:"center",padding:"4px 0 14px"}}>
               <div style={{fontSize:9,color:MAUVE,letterSpacing:"1.4px",textTransform:"uppercase",fontWeight:500}}>Bonjour Maïlys <Icon name="sparkles" size={10} style={{verticalAlign:"-1px"}}/></div>
               <div style={{fontFamily:"'Quicksand',sans-serif",fontWeight:600,fontSize:15,color:DARK,textTransform:"capitalize",marginTop:2}}>{TODAY.toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"})}</div>
             </div>
 
-            <div className="bento-grid">
+            <div className="bento-grid hd-a">
               <div className="bento-card bento-tall" onClick={()=>setTab("cycle")}>
                 <div className="bento-label"><Icon name={PHASE_ICON_NAME[currentPhase.key]} size={13}/> Cycle</div>
                 {(()=>{const pct=Math.round((dayInCycle/cycleLenNow)*100);const ang=(pct/100)*360-90;const rad=32;const mx=39+rad*Math.cos(ang*Math.PI/180);const my=39+rad*Math.sin(ang*Math.PI/180);return(
@@ -1220,7 +1414,7 @@ function App(){
               </div>
             </div>
 
-            <div className="wave-panel" onClick={()=>setTab("calendar")}>
+            <div className="wave-panel hd-b" onClick={()=>setTab("calendar")}>
               <div className="wave-top"/>
               <div className="wave-title"><Icon name="calendar" size={13}/> Agenda du jour</div>
               <div className="wave-body">
@@ -1233,14 +1427,33 @@ function App(){
               </div>
             </div>
 
-            <div className="bento-card" style={{marginBottom:12}} onClick={()=>setTab("todo")}>
+            <div className="bento-card hd-c" style={{marginBottom:12}} onClick={()=>setTab("todo")}>
               <div className="bento-label"><Icon name="check" size={13}/> Tâches</div>
               {pendTodos.length===0?<div className="home-empty">Tout est à jour !</div>:
                 pendTodos.slice(0,3).map(t=><div key={t.id} className="pill-row"><div className="pill-dot" style={{background:GOLD}}/>{t.text}</div>)
               }
             </div>
 
-            <div className="btn-row-panel">
+            <div className="hd-d desk-only">
+              <div className="dash-card" onClick={()=>setTab("calendar")}>
+                <div className="dash-title"><Icon name="sun" size={16}/> Ma journée</div>
+                {dashNext?(
+                  <div className="dash-big"><div className="art-badge routine" style={{width:42,height:42}}><Icon name={dashNext.art} size={21}/></div>
+                    <div><div className="dash-sub">Prochain moment · {dashNext.hour}h{dashNext.min?String(dashNext.min).padStart(2,"0"):""}</div>{dashNext.title}</div></div>
+                ):<div className="dash-sub" style={{marginBottom:12}}>Plus de moment prévu aujourd'hui.</div>}
+                {dashTasks.length>0&&<div className="wk-progress" style={{margin:0}}><div className="wk-bar"><div className="wk-bar-fill" style={{width:`${Math.round(dashDone/dashTasks.length*100)}%`}}/></div><span>{dashDone}/{dashTasks.length}</span></div>}
+              </div>
+              {cureTotal>0&&(
+                <div className="dash-card" onClick={()=>setTab("cure")}>
+                  <div className="dash-title"><Icon name="pill" size={16}/> Ma cure</div>
+                  <div className="cure-progress-row" style={{marginBottom:9}}><div className="cure-count" style={{fontSize:20}}>{cureDoneCount}/{cureTotal}<small>prises</small></div></div>
+                  <div className="cure-bar"><div className="cure-bar-fill" style={{width:`${Math.round(cureDoneCount/cureTotal*100)}%`}}/></div>
+                </div>
+              )}
+              {isSoftDay(todayStr)&&<div className="soft-banner" style={{fontSize:15}}><div className="art-badge" style={{width:36,height:36}}><Icon name="flower" size={18}/></div><span>Jour doux : prends soin de toi</span></div>}
+            </div>
+
+            <div className="btn-row-panel hd-e">
               <div className="btn-row-item" onClick={()=>setTab("cycle")}><div className="btn-row-circle"/><div style={{fontSize:9,color:DARK,fontWeight:500}}>Cycle</div></div>
               <div className="btn-row-item" onClick={()=>setTab("routine")}><div className="btn-row-circle"/><div style={{fontSize:9,color:DARK,fontWeight:500}}>Routine</div></div>
               <div className="btn-row-item" onClick={()=>setTab("habits")}><div className="btn-row-circle"/><div style={{fontSize:9,color:DARK,fontWeight:500}}>Habitudes</div></div>
@@ -1250,7 +1463,7 @@ function App(){
         )}
 
         {tab==="calendar"&&(
-          <div>
+          <div className="plan-layout"><div className="plan-main">
             <div className="cvtabs">
               {["day","week","month","year"].map(v=>(
                 <button key={v} className={`cvtab ${calView===v?"on":""}`} onClick={()=>setCalView(v)}>
@@ -1364,6 +1577,8 @@ function App(){
               </div>
             )}
 
+            </div>
+            <div className="plan-side">
             <div className="wk-card">
               <div className="wk-title">Ma semaine type</div>
               <div className="wk-day">
@@ -1421,6 +1636,7 @@ function App(){
                 <div className="away-line"><span className="away-num">2</span><span>On garde un stock de base : pâtes, riz, œufs, conserves, surgelés.</span></div>
                 <div className="away-line" style={{marginBottom:0}}><span className="away-num">3</span><span>Congélateur vide ? Mini batch cooking d'1h le lundi soir.</span></div>
               </div>
+            </div>
             </div>
           </div>
         )}
@@ -1839,6 +2055,44 @@ function App(){
         </div>
       )}
 
+      {accountOpen&&(
+        <div className="overlay" onClick={()=>setAccountOpen(false)}>
+          <div className="modal" onClick={e=>e.stopPropagation()}>
+            <div style={{display:"flex",justifyContent:"center",color:MAUVE,marginBottom:6}}><Icon name="cloud" size={28}/></div>
+            <div className="mod-title" style={{marginBottom:8}}>Mon compte</div>
+            {acc.step==="login"&&<>
+              <div className="acct-text">{acc.mode==="up"?"Crée ton compte.":"Connecte-toi."} Tu auras les mêmes informations sur ton téléphone et ton ordinateur.</div>
+              <input className="acct-input" type="email" autoComplete="email" placeholder="Adresse e-mail" value={acc.email} onChange={e=>setAcc({...acc,email:e.target.value})}/>
+              <input className="acct-input" type="password" autoComplete={acc.mode==="up"?"new-password":"current-password"} placeholder="Mot de passe" value={acc.pw} onChange={e=>setAcc({...acc,pw:e.target.value})} onKeyDown={e=>e.key==="Enter"&&accSubmit()}/>
+              {acc.info&&<div className="acct-text" style={{color:"#6b8a5e"}}>{acc.info}</div>}
+              {acc.err&&<div className="acct-text" style={{color:"#d06060"}}>{acc.err}</div>}
+              <button className="bsave" style={{width:"100%",padding:13,fontSize:15}} disabled={acc.busy||!acc.email||!acc.pw} onClick={accSubmit}>{acc.busy?"Un instant…":acc.mode==="up"?"Créer mon compte":"Se connecter"}</button>
+              <button className="acct-link" onClick={()=>setAcc({...acc,mode:acc.mode==="up"?"in":"up",err:"",info:""})}>{acc.mode==="up"?"J'ai déjà un compte":"Pas encore de compte ? En créer un"}</button>
+            </>}
+            {acc.step==="code"&&<>
+              <div className="acct-text">Entre le code à 6 chiffres de ton appli de vérification.</div>
+              <input className="acct-input" inputMode="numeric" autoComplete="one-time-code" placeholder="123456" value={acc.code} onChange={e=>setAcc({...acc,code:e.target.value})} onKeyDown={e=>e.key==="Enter"&&accSubmit()}/>
+              {acc.err&&<div className="acct-text" style={{color:"#d06060"}}>{acc.err}</div>}
+              <button className="bsave" style={{width:"100%",padding:13,fontSize:15}} disabled={acc.busy||acc.code.trim().length<6} onClick={accSubmit}>{acc.busy?"Un instant…":"Valider"}</button>
+            </>}
+            {acc.step==="choose"&&<>
+              <div className="acct-text">Ton compte a déjà des informations. Lesquelles garder ?</div>
+              <button className="acct-choice" disabled={acc.busy} onClick={()=>accChoose("account")}><b>Celles du compte</b><span>Conseillé sur un nouvel appareil, comme l'ordinateur.</span></button>
+              <button className="acct-choice" disabled={acc.busy} onClick={()=>accChoose("device")}><b>Celles de cet appareil</b><span>Elles remplaceront celles du compte.</span></button>
+              {acc.err&&<div className="acct-text" style={{color:"#d06060"}}>{acc.err}</div>}
+            </>}
+            {acc.step==="done"&&<>
+              <div className="acct-text">Connectée : <b style={{color:DARK}}>{Sync.email}</b><br/>
+                {Sync.status==="busy"?"Synchronisation…":Sync.status==="error"?<span style={{color:"#d06060"}}>{Sync.error}</span>:"Tout est à jour"}
+                {Sync.lastSync&&Sync.status!=="busy"&&<><br/><span style={{fontSize:13}}>Dernière synchro à {Sync.lastSync.toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"})}</span></>}
+              </div>
+              <button className="bsave" style={{width:"100%",padding:13,fontSize:15,marginBottom:8}} disabled={Sync.status==="busy"} onClick={()=>Sync.run()}>Synchroniser maintenant</button>
+              <button className="bcanc" style={{width:"100%",padding:12,fontSize:14}} onClick={async()=>{await Sync.signOut();setAcc(a=>({...a,step:"login",pw:""}));}}>Se déconnecter</button>
+            </>}
+          </div>
+        </div>
+      )}
+
       {pushAsk&&(
         <div className="overlay" style={{zIndex:210}} onClick={()=>setPushAsk(false)}>
           <div className="modal" onClick={e=>e.stopPropagation()}>
@@ -1999,7 +2253,25 @@ function App(){
   );
 }
 
-ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(App));
+function Root(){
+  const[gen,setGen]=useState(0);
+  useEffect(()=>{
+    // Pas de rechargement pendant qu'une fenêtre est ouverte ou qu'on écrit : on attend un peu
+    const apply=(force)=>{
+      const busy=!force&&(document.querySelector(".overlay")||(document.activeElement&&/INPUT|TEXTAREA/.test(document.activeElement.tagName)));
+      if(busy){setTimeout(()=>apply(false),4000);return;}
+      setGen(g=>g+1);
+    };
+    Sync.onRemoteChange=apply;
+    Sync.init();
+    const iv=setInterval(()=>{if(document.visibilityState==="visible")Sync.run();},120000);
+    const onVis=()=>{if(document.visibilityState==="visible")Sync.run();};
+    document.addEventListener("visibilitychange",onVis);
+    return()=>{clearInterval(iv);document.removeEventListener("visibilitychange",onVis);};
+  },[]);
+  return React.createElement(App,{key:gen});
+}
+ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(Root));
 </script>
 </body>
 </html>
