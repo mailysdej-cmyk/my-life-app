@@ -280,6 +280,23 @@ function migrateGymMorning(events,today=new Date()){
 }
 // Le planning est un emploi du temps : aucune cure ni aucun complément (le magnésium est retiré de tous les jours).
 function removeSupplementMoments(events){return events.filter(e=>!(e.routine&&/-22:00-Magnésium$/.test(e.rkey||"")));}
+// ── Mise à jour automatique : compare le code de l'appli ouverte avec celui en ligne.
+// Si une nouvelle version est publiée, un bandeau propose de recharger (sur téléphone comme sur ordinateur).
+function appCodeOf(html){const m=/<script type="text\/babel">([\s\S]*?)<\/script>/.exec(html);return m?m[1]:null;}
+async function newVersionAvailable(){
+  const running=document.querySelector('script[type="text/babel"]');
+  if(!running)return false;
+  try{
+    const r=await fetch(location.pathname,{cache:"no-store"});
+    if(!r.ok)return false;
+    const online=appCodeOf(await r.text());
+    return !!online&&online.trim()!==running.textContent.trim();
+  }catch(e){return false;}
+}
+async function installNewVersion(){
+  try{await fetch(location.pathname,{cache:"reload"});}catch(e){}
+  location.reload();
+}
 function sameDay(a,b){return a.getFullYear()===b.getFullYear()&&a.getMonth()===b.getMonth()&&a.getDate()===b.getDate();}
 function getMonDay(d){const day=d.getDay();return day===0?6:day-1;}
 function getDIM(y,m){return new Date(y,m+1,0).getDate();}
@@ -653,6 +670,8 @@ const css=`
 .btn-row-panel{display:flex;justify-content:space-between;gap:8px;margin-bottom:12px;}
 .btn-row-item{flex:1;display:flex;flex-direction:column;align-items:center;gap:5px;background:white;border-radius:20px;padding:12px 4px;box-shadow:5px 5px 12px rgba(107,69,48,0.14),-4px -4px 10px rgba(255,255,255,0.9);cursor:pointer;}
 .btn-row-circle{width:34px;height:34px;border-radius:50%;background:radial-gradient(circle at 32% 28%,rgba(255,255,255,0.9),${BLUSH} 60%,${GOLD} 100%);box-shadow:inset -2px -2px 4px rgba(74,40,23,0.15);}
+.update-bar{position:fixed;left:50%;transform:translateX(-50%);bottom:84px;z-index:450;width:calc(100% - 32px);max-width:398px;display:flex;align-items:center;gap:10px;background:white;border:1.5px solid ${BLUSH};border-radius:20px;padding:11px 12px 11px 14px;box-shadow:0 6px 20px rgba(107,69,48,0.25);color:${DARK};font-size:14px;}
+.update-bar button{margin-left:auto;flex-shrink:0;padding:9px 14px;border:none;border-radius:999px;background:linear-gradient(135deg,${MAUVE},${R});color:white;font-family:'Jost',sans-serif;font-size:13px;cursor:pointer;}
 .toast{display:flex;align-items:center;gap:6px;white-space:nowrap;position:fixed;top:16px;left:50%;transform:translateX(-50%);background:#3a2535;color:white;padding:9px 18px;border-radius:24px;font-size:11px;letter-spacing:.4px;z-index:500;animation:toastIn .25s ease;}
 @keyframes toastIn{from{opacity:0;top:6px;}to{opacity:1;top:16px;}}
 `;
@@ -830,6 +849,16 @@ function App(){
     return()=>{clearInterval(iv);document.removeEventListener("visibilitychange",tick);};
   },[]);
 
+  const[updateReady,setUpdateReady]=useState(false);
+  // Vérifie à l'ouverture, au retour sur l'appli et toutes les 30 minutes
+  useEffect(()=>{
+    const check=()=>newVersionAvailable().then(v=>{if(v)setUpdateReady(true);});
+    const onVis=()=>{if(document.visibilityState==="visible")check();};
+    check();
+    const iv=setInterval(check,30*60*1000);
+    document.addEventListener("visibilitychange",onVis);
+    return()=>{clearInterval(iv);document.removeEventListener("visibilitychange",onVis);};
+  },[]);
   const showToast=msg=>{setToast(msg);setTimeout(()=>setToast(null),2000);};
   useEffect(()=>{save("ml_push_on",pushOn);},[pushOn]);
   // Au démarrage : si l'iPhone a retiré l'autorisation, on repasse en « non activé »
@@ -1129,6 +1158,7 @@ function App(){
     <div className="app">
       <style>{css}</style>
       {toast&&<div className="toast"><Icon name="sparkles" size={12}/>{toast}</div>}
+      {updateReady&&<div className="update-bar"><Icon name="sparkles" size={16} style={{color:MAUVE}}/><span>Nouvelle version de My Life</span><button onClick={installNewVersion}>Mettre à jour</button></div>}
 
       <div className="hdr">
         <div className="hdr-row">
