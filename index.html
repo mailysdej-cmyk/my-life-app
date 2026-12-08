@@ -189,98 +189,248 @@ function upcomingReminders(events,now=new Date(),titleFor=null){
 }
 // ── Ma routine : un événement « chaque semaine » par jour et par moment (couleur « routine »).
 // t = heure ; sans t, le moment n'a pas d'heure précise (a = heure de rangement dans la journée).
-// free = Temps libre (pas de rappel, pas de case à cocher) ; kind = moment adouci les jours de règles.
-const R_WAKE={title:"Réveil",note:"Volets, verre d'eau, lit",art:"sunrise"};
-const R_COMMON_EVENING=[
+// free = Temps libre (pas de rappel, pas de case) ; kind = moment adouci les jours de règles ;
+// fixed = ne bouge pas quand l'heure de réveil change ; wakeNote = « Vers 8h30 » (heure de réveil).
+const WAKE_DEFAULT=8*60+30;
+const R_WEEK_END=[
   {t:"19:00",title:"Dîner",art:"plate"},
   {t:"20:15",title:"Penthouse Tour",art:"broom"},
+  {t:"20:45",title:"Temps libre",art:"feather",free:true},
+  {t:"22:15",title:"Téléphone posé + soins du soir",note:"10 min",art:"phonebottle",fixed:true},
+  {t:"22:30",title:"Dodo",art:"moon",fixed:true},
 ];
-const R_NIGHT=[
-  {t:"22:15",title:"Téléphone posé + soins du soir",note:"10 min",art:"phonebottle"},
-  {t:"22:30",title:"Au lit",note:"Dodo à 23h",art:"moon"},
+const R_MORNING=[
+  {t:"08:30",title:"Réveil naturel",note:"Volets, verre d'eau, lit",art:"sunrise"},
+  {t:"08:45",title:"Petit-déj",art:"breakfast"},
 ];
-const R_FREE=t=>({t,title:"Temps libre",art:"feather",free:true});
 const ROUTINE_DAYS={
   work:[
-    {t:"08:00",...R_WAKE},{t:"08:20",title:"Petit-déj",art:"breakfast"},
+    ...R_MORNING,
     {t:"09:15",title:"Sport",note:"30 min",art:"shoe",kind:"sport"},
     {t:"09:45",title:"Douche et préparation",art:"droplet"},
     {t:"10:30",title:"Travail",art:"laptop",kind:"work"},
     {t:"12:30",title:"Déjeuner",art:"plate"},
     {t:"14:00",title:"Travail",art:"laptop",kind:"work"},
     {a:"17:00",title:"Temps libre",note:"Après le travail",art:"feather",free:true},
-    ...R_COMMON_EVENING,R_FREE("20:45"),...R_NIGHT,
+    ...R_WEEK_END,
   ],
   gym:[
-    {t:"08:00",...R_WAKE},{t:"08:20",title:"Petit-déj",art:"breakfast"},
-    {t:"09:00",title:"Salle avec mon copain",art:"dumbbell",kind:"gym"},
-    {t:"10:30",title:"Douche et préparation",art:"droplet"},
-    {t:"11:15",title:"Travail",art:"laptop",kind:"work"},
+    ...R_MORNING,
+    {t:"09:15",title:"Salle avec mon copain",art:"dumbbell",kind:"gym"},
+    {t:"10:45",title:"Douche et préparation",art:"droplet"},
+    {t:"11:30",title:"Travail",art:"laptop",kind:"work"},
     {t:"12:30",title:"Déjeuner",art:"plate"},
     {t:"14:00",title:"Travail",art:"laptop",kind:"work"},
     {a:"17:00",title:"Temps libre",note:"Après le travail",art:"feather",free:true},
-    ...R_COMMON_EVENING,R_FREE("20:45"),...R_NIGHT,
+    ...R_WEEK_END,
   ],
   sat:[
-    {a:"09:00",title:"Réveil libre",art:"sunrise"},
-    {a:"09:30",title:"Petit-déj, douche et préparation",art:"breakfast"},
+    {a:"08:30",title:"Réveil naturel",art:"sunrise",wakeNote:true},
+    {a:"09:00",title:"Petit-déj, douche et préparation",art:"breakfast"},
     {t:"10:30",title:"Courses avec mon copain",art:"basket"},
     {t:"12:30",title:"Déjeuner",art:"plate"},
     {t:"14:00",title:"Ménage",note:"1h30",art:"bucket"},
-    R_FREE("15:30"),...R_COMMON_EVENING,R_FREE("20:45"),
+    {t:"15:30",title:"Temps libre",art:"feather",free:true},
+    {t:"19:00",title:"Dîner",art:"plate"},
+    {t:"20:15",title:"Penthouse Tour",art:"broom"},
+    {t:"20:45",title:"Temps libre",art:"feather",free:true},
     {t:"22:15",title:"Téléphone posé",art:"phonesleep"},
-    {t:"22:30",title:"Au lit",art:"moon"},
+    {t:"22:30",title:"Dodo",art:"moon"},
   ],
   sun:[
-    {a:"09:00",title:"Réveil libre",art:"sunrise"},
-    {a:"09:30",title:"Petit-déj, douche et préparation",art:"breakfast"},
+    {a:"08:30",title:"Réveil naturel",art:"sunrise",wakeNote:true},
+    {a:"09:00",title:"Petit-déj, douche et préparation",art:"breakfast"},
     {t:"10:00",title:"Lessive",art:"laundry"},
-    R_FREE("10:30"),
+    {t:"10:30",title:"Temps libre",art:"feather",free:true},
     {t:"12:30",title:"Déjeuner",art:"plate"},
     {t:"14:00",title:"Batch cooking avec mon copain",note:"2h30",art:"pot"},
     {t:"16:30",title:"Bilan de la semaine",note:"30 min : ce qui a marché + mes 3 priorités de la semaine",art:"notebook"},
-    R_FREE("17:00"),...R_COMMON_EVENING,
+    {t:"17:00",title:"Temps libre",art:"feather",free:true},
+    {t:"19:00",title:"Dîner",art:"plate"},
+    {t:"20:15",title:"Penthouse Tour",art:"broom"},
     {t:"22:15",title:"Téléphone posé",art:"phonesleep"},
-    {t:"22:30",title:"Au lit",art:"moon"},
+    {t:"22:30",title:"Dodo",art:"moon"},
   ],
 };
 // getDay() : 0 = dimanche … 6 = samedi
 const ROUTINE_WEEK={1:"gym",2:"work",3:"work",4:"gym",5:"work",6:"sat",0:"sun"};
+const isWeekdayWd=wd=>wd>=1&&wd<=5;
 // En bas de la fiche, le week-end, sans heure
 const ROUTINE_WEEKEND_EXTRAS=[
   {title:"Skincare longue",note:"Quand j'en ai envie",art:"bottlestar"},
   {title:"Travail",note:"Seulement si j'en ai envie",art:"laptop"},
 ];
 // Les jours de règles, ces moments s'adoucissent (affichage seulement : rien n'est modifié)
-const SOFT_MOMENTS={sport:{title:"Pilates ou yoga 20 min",note:"",art:"yogamat"},gym:{title:"Pilates ou yoga à la maison",note:"",art:"yogamat"},work:{title:"Travail à mon rythme",art:"laptop"}};
-// Ajoute les moments manquants (clé rkey) : jamais de doublon, rien d'existant n'est touché.
-function withRoutine(events,today=new Date(),only=null){
-  const have=new Set(events.filter(e=>e.rkey).map(e=>e.rkey));
+const SOFT_MOMENTS={sport:{title:"Pilates ou yoga 20 min",note:"",art:"yogamat"},gym:{title:"Pilates ou yoga 20 min",note:"",art:"yogamat"},work:{title:"Travail à mon rythme",art:"laptop"}};
+const fmtHM=m=>`${Math.floor(m/60)}h${m%60?String(m%60).padStart(2,"0"):""}`;
+// Routine complète (identifiants fixes : deux appareils créent exactement la même routine).
+// Du lundi au vendredi, les moments sont décalés selon l'heure de réveil (sauf Téléphone posé et Dodo).
+function buildRoutine(today=new Date(),wake=WAKE_DEFAULT){
   const mon=new Date(today.getFullYear(),today.getMonth(),today.getDate()-((today.getDay()+6)%7));
-  const added=[];let n=0;
+  const out=[];
   for(let i=0;i<7;i++){
     const d=addDays(mon,i),wd=d.getDay();
-    for(const m of ROUTINE_DAYS[ROUTINE_WEEK[wd]]){
-      const time=m.t||m.a,[h,mi]=time.split(":").map(Number);
-      const rkey=`${wd}-${time}-${m.title}`;
-      if(have.has(rkey)||(only&&!only(wd,rkey)))continue;
-      have.add(rkey);
-      added.push({id:Date.now()*100+(n++),date:dStr(d),hour:h,min:mi,endHour:null,endMin:null,
+    ROUTINE_DAYS[ROUTINE_WEEK[wd]].forEach((m,k)=>{
+      const shift=isWeekdayWd(wd)&&!m.fixed;
+      const[h0,mi0]=(m.t||m.a).split(":").map(Number);
+      const tm=Math.min(23*60+59,Math.max(0,h0*60+mi0+(shift?wake-WAKE_DEFAULT:0)));
+      out.push({id:4000000000000+wd*100+k,date:dStr(d),hour:Math.floor(tm/60),min:tm%60,endHour:null,endMin:null,
         title:m.title,note:m.note||"",color:"routine",repeat:"weekly",reminder:(m.t&&!m.free)?5:null,
-        routine:true,rkey,rtitle:m.title,art:m.art,kind:m.kind||null,free:!!m.free,noTime:!m.t});
-    }
+        routine:true,rv:4,rkey:`v4-${wd}-${k}`,rtitle:m.title,art:m.art,kind:m.kind||null,free:!!m.free,
+        noTime:!m.t,shift,wakeNote:!!m.wakeNote});
+    });
   }
-  return [...events,...added];
+  return out;
 }
-// Lundi et jeudi : la salle passe le matin. On retire seulement les anciens moments qui changent
-// (les moments identiques sont gardés avec leurs réglages) puis on ajoute les nouveaux ; les autres jours ne bougent pas.
-const GYM_V1_REMOVED=["08:45-Douche et préparation","09:30-Travail","14:00-Travail si besoin","15:30-Temps libre","16:30-Salle avec mon copain","18:00-Temps libre"];
-function migrateGymMorning(events,today=new Date()){
-  const old=new Set([1,4].flatMap(wd=>GYM_V1_REMOVED.map(k=>`${wd}-${k}`)));
-  return withRoutine(events.filter(e=>!(e.routine&&old.has(e.rkey))),today,wd=>wd===1||wd===4);
+// Remplace entièrement l'ancienne routine (une seule fois) ; les autres événements ne bougent pas.
+function replaceRoutine(events,wake){return[...events.filter(e=>!e.routine),...buildRoutine(new Date(),wake)];}
+// ── Musique d'ambiance : 4 ambiances fabriquées avec la Web Audio API (aucun fichier, aucune musique protégée).
+// Le moteur vit en dehors des onglets : la musique continue quand on change d'onglet.
+const MUSIC_AMBS=[
+  {key:"rain",label:"Pluie douce",icon:"cloudrain"},
+  {key:"fire",label:"Feu de cheminée",icon:"flame"},
+  {key:"piano",label:"Piano calme",icon:"piano"},
+  {key:"ocean",label:"Vagues de l'océan",icon:"wave"},
+];
+const Music={
+  ctx:null,out:null,bus:null,timers:[],srcs:[],playing:false,listeners:new Set(),
+  ...(()=>{const v=load("ml_music",{})||{};return{
+    amb:Number.isInteger(v.amb)&&v.amb>=0&&v.amb<MUSIC_AMBS.length?v.amb:0,
+    vol:typeof v.vol==="number"?Math.min(1,Math.max(0,v.vol)):0.5,
+    auto:v.auto!==false};})(),
+  emit(){this.listeners.forEach(f=>{try{f();}catch(e){}});},
+  persist(){try{localStorage.setItem("ml_music",JSON.stringify({amb:this.amb,vol:this.vol,auto:this.auto}));}catch(e){}},
+  ready(){
+    if(this.ctx)return true;
+    const AC=window.AudioContext||window.webkitAudioContext;
+    if(!AC)return false;
+    this.ctx=new AC();this.out=this.ctx.createGain();this.out.gain.value=this.vol*this.vol;this.out.connect(this.ctx.destination);
+    return true;
+  },
+  // Bruit blanc, rose ou brun (base de la pluie, du feu et des vagues)
+  noise(kind,sec=4){
+    const c=this.ctx,n=Math.floor(c.sampleRate*sec),b=c.createBuffer(1,n,c.sampleRate),d=b.getChannelData(0);
+    let l=0,b0=0,b1=0,b2=0;
+    for(let i=0;i<n;i++){
+      const w=Math.random()*2-1;
+      if(kind==="brown"){l=(l+0.02*w)/1.02;d[i]=l*3.5;}
+      else if(kind==="pink"){b0=0.99765*b0+w*0.099046;b1=0.963*b1+w*0.2965164;b2=0.57*b2+w*1.0526913;d[i]=(b0+b1+b2+w*0.1848)*0.11;}
+      else d[i]=w;
+    }
+    return b;
+  },
+  loop(buf){const s=this.ctx.createBufferSource();s.buffer=buf;s.loop=true;s.start();this.srcs.push(s);return s;},
+  every(fn,ms){fn();this.timers.push(setInterval(fn,ms));},
+  chain(...nodes){for(let i=0;i<nodes.length-1;i++)nodes[i].connect(nodes[i+1]);return nodes[nodes.length-1];},
+  filter(type,f,q){const x=this.ctx.createBiquadFilter();x.type=type;x.frequency.value=f;if(q)x.Q.value=q;return x;},
+  gain(v){const g=this.ctx.createGain();g.gain.value=v;return g;},
+  // Petit bruit très court (goutte, crépitement)
+  tick(buf,t,f,peak,len,bus){
+    const c=this.ctx,src=c.createBufferSource();src.buffer=buf;
+    const g=c.createGain();g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(peak,t+0.004);g.gain.exponentialRampToValueAtTime(0.0001,t+len);
+    this.chain(src,this.filter("bandpass",f,3),g,bus);src.start(t);src.stop(t+len+0.02);
+  },
+  build(){
+    const c=this.ctx,bus=c.createGain();bus.gain.value=0;bus.connect(this.out);this.bus=bus;
+    const key=MUSIC_AMBS[this.amb].key;
+    if(key==="rain"){
+      this.chain(this.loop(this.noise("pink")),this.filter("highpass",450),this.filter("lowpass",5000),this.gain(0.6),bus);
+      const drop=this.noise("white",0.05);
+      this.every(()=>{for(let k=0;k<4;k++)if(Math.random()<0.55)this.tick(drop,c.currentTime+Math.random()*0.25,2500+Math.random()*3500,0.05+Math.random()*0.15,0.035,bus);},250);
+    }else if(key==="fire"){
+      this.chain(this.loop(this.noise("brown")),this.filter("lowpass",600),this.gain(0.9),bus);
+      this.chain(this.loop(this.noise("pink")),this.filter("highpass",3000),this.gain(0.04),bus);
+      const crack=this.noise("white",0.08);
+      this.every(()=>{if(Math.random()<0.6)this.tick(crack,c.currentTime+Math.random()*0.12,1500+Math.random()*2500,0.08+Math.random()*0.4,0.02+Math.random()*0.05,bus);},120);
+    }else if(key==="ocean"){
+      const lp=this.filter("lowpass",500),g=this.gain(0.2);
+      this.chain(this.loop(this.noise("brown",6)),lp,g,bus);
+      this.chain(this.loop(this.noise("pink",6)),this.filter("highpass",1200),this.gain(0.05),g);
+      // Une vague toutes les 10 secondes environ : elle monte, puis se retire
+      this.every(()=>{
+        const t=c.currentTime;
+        g.gain.cancelScheduledValues(t);g.gain.setValueAtTime(Math.max(0.15,g.gain.value),t);
+        g.gain.linearRampToValueAtTime(0.95,t+4.2);g.gain.linearRampToValueAtTime(0.18,t+9.8);
+        lp.frequency.cancelScheduledValues(t);lp.frequency.setValueAtTime(lp.frequency.value,t);
+        lp.frequency.linearRampToValueAtTime(1400,t+4.2);lp.frequency.linearRampToValueAtTime(450,t+9.8);
+      },10000);
+    }else{
+      // Piano calme : notes douces et lentes (gamme pentatonique), avec un léger écho
+      const dry=this.gain(1.7),dl=c.createDelay(1),fb=this.gain(0.32),wet=this.gain(0.55);
+      dl.delayTime.value=0.34;dry.connect(bus);this.chain(dl,fb,dl);this.chain(dl,wet,bus);
+      const notes=[261.63,293.66,329.63,392,440,523.25,587.33,659.25];
+      const note=(f,t,dur,vel)=>{
+        const o1=c.createOscillator(),o2=c.createOscillator(),env=c.createGain(),lp=this.filter("lowpass",1800);
+        o1.type="triangle";o1.frequency.value=f;o2.type="sine";o2.frequency.value=f*2;
+        const g2=this.gain(0.12);
+        env.gain.setValueAtTime(0.0001,t);env.gain.exponentialRampToValueAtTime(vel,t+0.02);env.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+        o1.connect(env);this.chain(o2,g2,env);env.connect(lp);lp.connect(dry);lp.connect(dl);
+        o1.start(t);o2.start(t);o1.stop(t+dur+0.05);o2.stop(t+dur+0.05);
+      };
+      let next=c.currentTime+0.3;
+      this.every(()=>{
+        while(next<c.currentTime+1.6){
+          const f=notes[Math.floor(Math.random()*notes.length)];
+          note(f,next,3.4,0.18+Math.random()*0.07);
+          if(Math.random()<0.3)note(f/2,next,4.2,0.1);
+          next+=1.5+Math.random()*1.3;
+        }
+      },500);
+    }
+    const t=c.currentTime;bus.gain.setValueAtTime(0,t);bus.gain.linearRampToValueAtTime(1,t+1.5);
+  },
+  teardown(){
+    this.timers.forEach(clearInterval);this.timers=[];
+    const srcs=this.srcs,bus=this.bus;this.srcs=[];this.bus=null;
+    if(bus){
+      const t=this.ctx.currentTime;bus.gain.cancelScheduledValues(t);bus.gain.setValueAtTime(bus.gain.value,t);bus.gain.linearRampToValueAtTime(0,t+0.4);
+      setTimeout(()=>{srcs.forEach(s=>{try{s.stop();}catch(e){}});try{bus.disconnect();}catch(e){}},500);
+    }
+  },
+  play(){if(!this.ready())return;try{this.ctx.resume();}catch(e){}this.teardown();this.build();this.playing=true;this.emit();},
+  pause(){this.teardown();this.playing=false;this.emit();},
+  toggle(){this.playing?this.pause():this.play();},
+  setAmb(i){this.amb=(i+MUSIC_AMBS.length)%MUSIC_AMBS.length;this.persist();if(this.playing)this.play();else this.emit();},
+  setVol(v){this.vol=Math.min(1,Math.max(0,v));if(this.out)this.out.gain.setTargetAtTime(this.vol*this.vol,this.ctx.currentTime,0.05);this.persist();this.emit();},
+  setAuto(a){this.auto=!!a;this.persist();this.emit();},
+};
+// Lancement automatique : au premier toucher n'importe où (les navigateurs exigent un geste).
+// Un premier toucher sur le lecteur lui-même est laissé à ses boutons.
+(function(){
+  const evs=["pointerup","touchend","click","keydown"];
+  const kick=e=>{
+    evs.forEach(t=>document.removeEventListener(t,kick,true));
+    const onBar=e.target&&e.target.closest&&e.target.closest(".music-bar");
+    if(Music.auto&&!Music.playing&&!onBar)Music.play();
+  };
+  evs.forEach(t=>document.addEventListener(t,kick,true));
+  // Au retour sur l'appli, le son reprend s'il était en lecture
+  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&Music.playing&&Music.ctx&&Music.ctx.state!=="running"){try{Music.ctx.resume();}catch(e){}}});
+})();
+function MusicBar(){
+  const[,tick]=useState(0);
+  const[open,setOpen]=useState(false);
+  useEffect(()=>{const f=()=>tick(x=>x+1);Music.listeners.add(f);return()=>Music.listeners.delete(f);},[]);
+  const a=MUSIC_AMBS[Music.amb];
+  return(
+    <div className={`music-bar${open?" open":""}`}>
+      <div className="mb-row">
+        <div className="art-badge" style={{width:34,height:34}}><Icon name={a.icon} size={17}/></div>
+        <div className="mb-name">{a.label}</div>
+        <button className="mb-btn" aria-label="Ambiance précédente" onClick={()=>Music.setAmb(Music.amb-1)}><Icon name="chevl" size={17}/></button>
+        <button className="mb-play" aria-label={Music.playing?"Pause":"Lecture"} onClick={()=>Music.toggle()}><Icon name={Music.playing?"pause":"play"} size={16}/></button>
+        <button className="mb-btn" aria-label="Ambiance suivante" onClick={()=>Music.setAmb(Music.amb+1)}><Icon name="chevr" size={17}/></button>
+        <button className="mb-btn" aria-label="Réglages de la musique" onClick={()=>setOpen(o=>!o)}><Icon name={open?"chevdown":"chevup"} size={17}/></button>
+      </div>
+      {open&&(
+        <div className="mb-more">
+          <div className="mb-vol"><Icon name="volume" size={17}/><input type="range" min="0" max="100" value={Math.round(Music.vol*100)} onChange={e=>Music.setVol(Number(e.target.value)/100)} aria-label="Volume"/></div>
+          <button className={`sw${Music.auto?" on":""}`} style={{fontSize:13.5}} onClick={()=>Music.setAuto(!Music.auto)}><span className="sw-track"/>Lancer la musique automatiquement</button>
+        </div>
+      )}
+    </div>
+  );
 }
-// Le planning est un emploi du temps : aucune cure ni aucun complément (le magnésium est retiré de tous les jours).
-function removeSupplementMoments(events){return events.filter(e=>!(e.routine&&/-22:00-Magnésium$/.test(e.rkey||"")));}
 // ── Mise à jour automatique : compare le code de l'appli ouverte avec celui en ligne.
 // Si une nouvelle version est publiée, un bandeau propose de recharger (sur téléphone comme sur ordinateur).
 function appCodeOf(html){const m=/<script type="text\/babel">([\s\S]*?)<\/script>/.exec(html);return m?m[1]:null;}
@@ -368,7 +518,7 @@ function save(key,val){
 // (dossier notifications/). Chaque donnée de l'appli (ml_…) est gardée à jour : la plus récente gagne.
 const SB_URL="https://hvmfcvjkzgsojijqdqtq.supabase.co";
 const SB_ANON="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imh2bWZjdmpremdzb2ppanFkcXRxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI0ODEwNzMsImV4cCI6MjEwODA1NzA3M30.h6ZFOPWescK9qSMEzXwMfHhjtwHUP1ZSsor94eayTRQ";
-const NOT_SYNCED_KEYS=["ml_push_on"];
+const NOT_SYNCED_KEYS=["ml_push_on","ml_music"];
 const isSyncedKey=k=>/^ml_[a-z0-9_]+$/.test(k)&&!k.startsWith("ml_sync_")&&!NOT_SYNCED_KEYS.includes(k);
 const Sync={
   client:null,user:null,email:"",status:"off",lastSync:null,listeners:new Set(),timer:null,busy:false,
@@ -480,7 +630,7 @@ const css=`
 .dock-btn{width:38px;height:38px;border-radius:50%;border:none;background:radial-gradient(circle at 32% 28%,rgba(255,255,255,0.9),${BLUSH} 60%,${GOLD} 100%);box-shadow:inset -2px -2px 4px rgba(74,40,23,0.15),inset 2px 2px 4px rgba(255,255,255,0.5),2px 3px 6px rgba(107,69,48,0.15);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all .18s;color:${MAUVE};}
 .dock-btn.on{background:radial-gradient(circle at 32% 28%,rgba(255,255,255,0.85),${R} 55%,${MAUVE} 100%);box-shadow:inset -2px -2px 4px rgba(74,40,23,0.2),0 0 0 4px rgba(107,69,48,0.14);transform:scale(1.08);color:white;}
 .dock-btn:active{transform:scale(0.92);}
-.scrl{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px 18px 90px;position:relative;z-index:1;}
+.scrl{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px 18px 150px;position:relative;z-index:1;}
 .scrl::-webkit-scrollbar{display:none;}
 .cvtabs{display:flex;background:white;border-radius:18px;padding:3px;margin-bottom:12px;box-shadow:0 2px 8px rgba(107,69,48,0.22);}
 .cvtab{flex:1;padding:6px 2px;border:none;background:transparent;cursor:pointer;font-family:'Jost',sans-serif;font-size:10px;letter-spacing:.6px;text-transform:uppercase;color:#bbb;border-radius:999px;transition:all .18s;}
@@ -510,6 +660,10 @@ const css=`
 .routine-toggle{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;padding:11px;margin-bottom:12px;border-radius:18px;border:1.5px solid #cfd8c6;background:#f1f4ec;color:#4f5e44;font-family:'Jost',sans-serif;font-size:14px;cursor:pointer;}
 .wk-card{background:white;border-radius:26px;padding:20px 18px;margin:22px 0 16px;box-shadow:0 2px 10px rgba(107,69,48,0.18);}
 .wk-title{font-family:'Quicksand',sans-serif;font-weight:700;font-size:20px;color:${DARK};margin-bottom:14px;}
+.wk-wake{display:flex;flex-wrap:wrap;align-items:center;gap:12px;background:#f1f4ec;border-radius:20px;padding:14px;margin-bottom:18px;}
+.wk-wake-label{font-size:16px;color:${DARK};font-weight:500;}
+.wk-wake-sub{font-size:13px;color:#8a9c7b;margin-top:2px;line-height:1.35;}
+.wk-wake-input{flex:1 1 100%;width:100%;min-height:50px;padding:10px 8px;border:1.5px solid #cfd8c6;border-radius:16px;background:white;font-family:'Jost',sans-serif;font-size:17px;color:${DARK};text-align:center;outline:none;}
 .wk-day{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:18px;}
 .wk-day-name{font-family:'Quicksand',sans-serif;font-weight:700;font-size:19px;color:${DARK};text-transform:capitalize;text-align:center;}
 .wk-day-sub{font-size:13px;color:#9aab8c;text-align:center;margin-top:2px;}
@@ -760,6 +914,14 @@ const css=`
 .btn-row-panel{display:flex;justify-content:space-between;gap:8px;margin-bottom:12px;}
 .btn-row-item{flex:1;display:flex;flex-direction:column;align-items:center;gap:5px;background:white;border-radius:20px;padding:12px 4px;box-shadow:5px 5px 12px rgba(107,69,48,0.14),-4px -4px 10px rgba(255,255,255,0.9);cursor:pointer;}
 .btn-row-circle{width:34px;height:34px;border-radius:50%;background:radial-gradient(circle at 32% 28%,rgba(255,255,255,0.9),${BLUSH} 60%,${GOLD} 100%);box-shadow:inset -2px -2px 4px rgba(74,40,23,0.15);}
+.music-bar{position:fixed;left:50%;transform:translateX(-50%);bottom:80px;z-index:120;width:calc(100% - 32px);max-width:398px;background:rgba(255,255,255,0.88);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid ${BLUSH};border-radius:24px;padding:7px 8px 7px 9px;box-shadow:0 4px 14px rgba(107,69,48,0.16);}
+.mb-row{display:flex;align-items:center;gap:6px;}
+.mb-name{flex:1;min-width:0;font-size:14px;color:${DARK};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-left:3px;}
+.mb-btn{width:34px;height:34px;border:none;border-radius:50%;background:transparent;color:${MAUVE};display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;flex-shrink:0;}
+.mb-play{width:38px;height:38px;border:none;border-radius:50%;background:linear-gradient(135deg,${MAUVE},${R});color:white;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;flex-shrink:0;box-shadow:0 2px 6px rgba(107,69,48,0.3);}
+.mb-more{display:flex;flex-direction:column;gap:12px;padding:12px 6px 6px;}
+.mb-vol{display:flex;align-items:center;gap:10px;color:${MAUVE};}
+.mb-vol input{flex:1;accent-color:${R};}
 .acct-btn{position:relative;width:34px;height:34px;border-radius:50%;border:1.5px solid ${BLUSH};background:white;color:${MAUVE};display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;}
 .acct-dot{position:absolute;right:-1px;top:-1px;width:10px;height:10px;border-radius:50%;border:2px solid white;}
 .acct-text{font-size:15px;line-height:1.5;color:#8a7a6a;text-align:center;margin-bottom:16px;}
@@ -798,9 +960,10 @@ const css=`
   .modal{border-radius:26px;max-width:480px;}
   .wcell{height:46px;}
   .wev{font-size:10.5px;padding:2px 4px;border-radius:5px;}
-  .update-bar{bottom:96px;}
+  .update-bar{bottom:156px;}
+  .music-bar{bottom:90px;}
 }
-.update-bar{position:fixed;left:50%;transform:translateX(-50%);bottom:84px;z-index:450;width:calc(100% - 32px);max-width:398px;display:flex;align-items:center;gap:10px;background:white;border:1.5px solid ${BLUSH};border-radius:20px;padding:11px 12px 11px 14px;box-shadow:0 6px 20px rgba(107,69,48,0.25);color:${DARK};font-size:14px;}
+.update-bar{position:fixed;left:50%;transform:translateX(-50%);bottom:146px;z-index:450;width:calc(100% - 32px);max-width:398px;display:flex;align-items:center;gap:10px;background:white;border:1.5px solid ${BLUSH};border-radius:20px;padding:11px 12px 11px 14px;box-shadow:0 6px 20px rgba(107,69,48,0.25);color:${DARK};font-size:14px;}
 .update-bar button{margin-left:auto;flex-shrink:0;padding:9px 14px;border:none;border-radius:999px;background:linear-gradient(135deg,${MAUVE},${R});color:white;font-family:'Jost',sans-serif;font-size:13px;cursor:pointer;}
 .toast{display:flex;align-items:center;gap:6px;white-space:nowrap;position:fixed;top:16px;left:50%;transform:translateX(-50%);background:#3a2535;color:white;padding:9px 18px;border-radius:24px;font-size:11px;letter-spacing:.4px;z-index:500;animation:toastIn .25s ease;}
 @keyframes toastIn{from{opacity:0;top:6px;}to{opacity:1;top:16px;}}
@@ -842,6 +1005,16 @@ function Icon({name,size=16,strokeWidth=1.8,style}){
     case "music":return(<svg {...p}><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>);
     case "bed":return(<svg {...p}><path d="M3 18.5V6.5M3 14h18v4.5M21 14v-2.5a3 3 0 0 0-3-3h-7V14"/><circle cx="7" cy="11" r="1.8"/></svg>);
     case "apple":return(<svg {...p}><path d="M12 8c-1.6-1-5-1.1-6.2 1.9-1.3 3.1.4 7.5 2.4 9.3 1.2 1.1 2.3.8 3.8.2 1.5.6 2.6.9 3.8-.2 2-1.8 3.7-6.2 2.4-9.3C17 6.9 13.6 7 12 8z"/><path d="M12 8c0-2 1-3.6 3-4.2"/></svg>);
+    case "cloudrain":return(<svg {...p}><path d="M7 14h10a3.5 3.5 0 0 0 .5-6.97A5 5 0 0 0 8 6.3 4 4 0 0 0 7 14z"/><path d="M8.5 17l-1 2.5M12.5 17l-1 2.5M16.5 17l-1 2.5"/></svg>);
+    case "wave":return(<svg {...p}><path d="M2.5 14.5c2 0 2.5-2 4.75-2s2.25 2 4.75 2 2.5-2 4.75-2 2.75 2 4.75 2M2.5 19c2 0 2.5-2 4.75-2s2.25 2 4.75 2 2.5-2 4.75-2 2.75 2 4.75 2"/><path d="M7.5 10c.8-3 3.8-4.8 6.8-4 -1.9.6-2.9 2.1-2.6 4"/></svg>);
+    case "piano":return(<svg {...p}><rect x="3" y="6" width="18" height="12.5" rx="2"/><path d="M7.5 18.5v-4M12 18.5v-4M16.5 18.5v-4M6.3 6v8.5h2.4V6M10.8 6v8.5h2.4V6M15.3 6v8.5h2.4V6"/></svg>);
+    case "play":return(<svg {...p}><path d="M8.5 5.8v12.4l10-6.2z" fill="currentColor"/></svg>);
+    case "pause":return(<svg {...p}><path d="M8.5 6v12M15.5 6v12" strokeWidth="3"/></svg>);
+    case "chevl":return(<svg {...p}><path d="M14.5 6l-6 6 6 6"/></svg>);
+    case "chevr":return(<svg {...p}><path d="M9.5 6l6 6-6 6"/></svg>);
+    case "chevup":return(<svg {...p}><path d="M6 14.5l6-6 6 6"/></svg>);
+    case "chevdown":return(<svg {...p}><path d="M6 9.5l6 6 6-6"/></svg>);
+    case "volume":return(<svg {...p}><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="M15.5 9.5a3.5 3.5 0 0 1 0 5M18 7a7 7 0 0 1 0 10"/></svg>);
     case "cloud":return(<svg {...p}><path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.6 9.2 4.7 4.7 0 0 0 7 18.5z"/></svg>);
     case "sunrise":return(<svg {...p}><path d="M3 17.5h18M6.5 17.5a5.5 5.5 0 0 1 11 0"/><path d="M12 6.5v2.2M5.3 9.8l1.5 1.5M18.7 9.8l-1.5 1.5M2.8 13.8h2M19.2 13.8h2M9 20.5h6"/></svg>);
     case "breakfast":return(<svg {...p}><path d="M2.5 10.5h8v3a4 4 0 0 1-4 4h0a4 4 0 0 1-4-4z"/><path d="M10.5 11.8h.6a1.6 1.6 0 0 1 0 3.2h-.9M5 7.8c0-1 .8-1.3.8-2.3M8 7.8c0-1 .8-1.3.8-2.3"/><path d="M13 19.5c.9-3 3-4.8 5-4.8s4.1 1.8 5 4.8c-1.4.8-3.1 1.2-5 1.2s-3.6-.4-5-1.2z"/><path d="M16.3 15.2l.7 5.4M19.7 15.2l-.7 5.4"/></svg>);
@@ -895,11 +1068,10 @@ function App(){
   const[events,setEvents]=useState(()=>{
     const evs=load("ml_events",DEF_EVENTS).map(e=>({...e,title:noEmoji(e.title)}));
     // Ma routine est ajoutée une seule fois ; ensuite on n'y touche plus (modifs et suppressions gardées)
-    if(load("ml_routine_v1",false)!==true)return withRoutine(evs);
-    const v2=load("ml_routine_v2",false)===true?evs:migrateGymMorning(evs);
-    return load("ml_routine_v3",false)===true?v2:removeSupplementMoments(v2);
+    return load("ml_routine_v4",false)===true?evs:replaceRoutine(evs,load("ml_wake",WAKE_DEFAULT));
   });
   const[routineHidden,setRoutineHidden]=useState(()=>load("ml_routine_hidden",false)===true);
+  const[wake,setWake]=useState(()=>{const v=load("ml_wake",WAKE_DEFAULT);return Number.isFinite(v)&&v>=0&&v<1440?v:WAKE_DEFAULT;});
   const[wkOff,setWkOff]=useState(0);
   const[wkPrio,setWkPrio]=useState(()=>{const v=load("ml_week_prio",{});return v&&typeof v==="object"&&!Array.isArray(v)?v:{};});
   const[wkChecks,setWkChecks]=useState(()=>{const v=load("ml_week_checks",{});return v&&typeof v==="object"&&!Array.isArray(v)?v:{};});
@@ -957,8 +1129,23 @@ function App(){
   const touchRef=useRef({x:0,y:0});
 
   useEffect(()=>{save("ml_events",events);},[events]);
-  useEffect(()=>{save("ml_routine_v1",true);save("ml_routine_v2",true);save("ml_routine_v3",true);},[]);
+  useEffect(()=>{save("ml_routine_v4",true);},[]);
   useEffect(()=>{save("ml_routine_hidden",routineHidden);},[routineHidden]);
+  useEffect(()=>{save("ml_wake",wake);},[wake]);
+  // Nouvelle heure de réveil : du lundi au vendredi, tous les moments bougent du même temps
+  // (sauf Téléphone posé et Dodo, marqués fixes). Les autres événements ne bougent pas.
+  const changeWake=v=>{
+    const[h,m]=String(v||"").split(":").map(Number);
+    if(!Number.isFinite(h)||!Number.isFinite(m))return;
+    const next=h*60+m,delta=next-wake;
+    if(!delta)return;
+    setEvents(evs=>evs.map(e=>{
+      if(!e.routine||!e.shift)return e;
+      const tm=Math.min(23*60+59,Math.max(0,e.hour*60+e.min+delta));
+      return{...e,hour:Math.floor(tm/60),min:tm%60};
+    }));
+    setWake(next);
+  };
   useEffect(()=>{save("ml_week_prio",wkPrio);},[wkPrio]);
   useEffect(()=>{save("ml_week_checks",wkChecks);},[wkChecks]);
   useEffect(()=>{save("ml_todos",todos);},[todos]);
@@ -1158,7 +1345,8 @@ function App(){
   const cycle=buildCycle(periods);
   // Jours de règles (d'après l'onglet Cycle, lu sans rien modifier) : moments adoucis
   const isSoftDay=ds=>cycle.phaseFor(parseD(ds)).key==="menstruelle";
-  const softEv=(ev,ds)=>{
+  const softEv=(ev0,ds)=>{
+    const ev=ev0.wakeNote?{...ev0,note:`Vers ${fmtHM(wake)}`}:ev0;
     const sm=ev.routine&&ev.kind&&ev.title===ev.rtitle&&SOFT_MOMENTS[ev.kind];
     return sm&&isSoftDay(ds)?{...ev,...sm,note:sm.note??ev.note}:ev;
   };
@@ -1349,6 +1537,7 @@ function App(){
     <div className="app">
       <style>{css}</style>
       {toast&&<div className="toast"><Icon name="sparkles" size={12}/>{toast}</div>}
+      <MusicBar/>
       {updateReady&&<div className="update-bar"><Icon name="sparkles" size={16} style={{color:MAUVE}}/><span>Nouvelle version de My Life</span><button onClick={installNewVersion}>Mettre à jour</button></div>}
 
       <div className="hdr">
@@ -1581,6 +1770,14 @@ function App(){
             <div className="plan-side">
             <div className="wk-card">
               <div className="wk-title">Ma semaine type</div>
+              <div className="wk-wake">
+                <div className="art-badge routine" style={{width:42,height:42}}><Icon name="sunrise" size={21}/></div>
+                <div style={{flex:1,minWidth:0}}>
+                  <div className="wk-wake-label">Mon heure de réveil</div>
+                  <div className="wk-wake-sub">Du lundi au vendredi, la journée suit cette heure.</div>
+                </div>
+                <input className="wk-wake-input" type="time" step="300" aria-label="Mon heure de réveil" value={`${String(Math.floor(wake/60)).padStart(2,"0")}:${String(wake%60).padStart(2,"0")}`} onChange={e=>changeWake(e.target.value)}/>
+              </div>
               <div className="wk-day">
                 <button className="wk-arrow" aria-label="Jour précédent" onClick={()=>setWkOff(o=>o-1)}>◀</button>
                 <div>
@@ -2264,6 +2461,8 @@ function Root(){
     };
     Sync.onRemoteChange=apply;
     Sync.init();
+    // Récupère tout de suite la dernière version du service worker (son des notifications)
+    try{if("serviceWorker"in navigator)navigator.serviceWorker.getRegistration().then(r=>{if(r)r.update().catch(()=>{});}).catch(()=>{});}catch(e){}
     const iv=setInterval(()=>{if(document.visibilityState==="visible")Sync.run();},120000);
     const onVis=()=>{if(document.visibilityState==="visible")Sync.run();};
     document.addEventListener("visibilitychange",onVis);
