@@ -71,10 +71,28 @@ function buildCycle(periods){
     const k=Math.max(0,Math.floor(dayDiff(today,CYCLE_START)/CYCLE_LEN));
     ps=[{start:dStr(addDays(CYCLE_START,k*CYCLE_LEN)),end:null}];
   }
+  // Deux saisies à moins de 15 jours d'écart = les mêmes règles (ex. la fin notée comme un nouveau début) :
+  // on les regroupe pour le calcul. Les dates enregistrées ne sont pas modifiées.
+  const merged=[];
+  for(const p of ps){
+    const prev=merged[merged.length-1];
+    if(prev&&dayDiff(parseD(p.start),parseD(prev.start))<15){
+      const ends=[prev.end,p.end,p.start].filter(Boolean).sort();
+      prev.end=ends[ends.length-1];
+    }else merged.push({...p});
+  }
+  ps=merged;
   const starts=ps.map(p=>parseD(p.start));
+  // Durée du cycle : la valeur la plus typique (médiane) des derniers écarts entre deux débuts.
+  // Un écart d'environ deux cycles veut dire qu'un mois n'a pas été noté : il compte pour deux cycles.
+  const median=a=>{const b=[...a].sort((x,y)=>x-y),m=Math.floor(b.length/2);return b.length%2?b[m]:(b[m-1]+b[m])/2;};
   const gaps=[];
-  for(let i=1;i<starts.length;i++){const g=dayDiff(starts[i],starts[i-1]);if(g>=18&&g<=60)gaps.push(g);}
-  const cycleLen=gaps.length?Math.round(avg(gaps.slice(-6))):CYCLE_LEN;
+  for(let i=1;i<starts.length;i++){
+    const g=dayDiff(starts[i],starts[i-1]);
+    if(g>=21&&g<=40)gaps.push(g);
+    else if(g>40&&g<=80&&g/2>=21&&g/2<=40)gaps.push(g/2,g/2);
+  }
+  const cycleLen=gaps.length?Math.min(40,Math.max(21,Math.round(median(gaps.slice(-6))))):CYCLE_LEN;
   const durs=ps.filter(p=>p.end).map(p=>dayDiff(parseD(p.end),parseD(p.start))+1).filter(d=>d>=1&&d<=15);
   const periodLen=durs.length?Math.round(avg(durs.slice(-6))):PERIOD_LEN;
   const durOf=p=>p.end?Math.max(1,dayDiff(parseD(p.end),parseD(p.start))+1):periodLen;
