@@ -45,7 +45,7 @@ jobs:
       - name: Déployer le programme des notifications
         if: env.SUPABASE_ACCESS_TOKEN != '' && env.REF != ''
         run: |
-          cp js/engine.js js/catalog.js js/dates.js supabase/functions/notify/
+          cp js/engine.js js/catalog.js js/dates.js js/inbox.js supabase/functions/notify/
           supabase functions deploy notify --project-ref "$REF" --no-verify-jwt --use-api
 
   keepalive:

@@ -6,6 +6,7 @@ import { Sheet, PrivacyHint } from '../ui.js';
 import { enablePush, disablePush, isIOS, isStandalone, pushSupported, thisDeviceId } from '../push.js';
 import { day } from '../dates.js';
 import { Lancement } from './launch.js';
+import { SiteConnection } from './site.js';
 import { Reperes, Posts } from './reperes.js';
 
 export function SettingsScreen({ S, settings, all, today, act, onBack, initial = null }) {
@@ -19,6 +20,7 @@ export function SettingsScreen({ S, settings, all, today, act, onBack, initial =
     ['recurring', 'calendar', 'Mes tâches récurrentes', 'Ajouter, modifier, choisir la fréquence'],
     ['prospection', 'prospect', 'Prospection', `${prospectionSettings(settings).goal} mails par semaine · ${prospectionSettings(settings).mode === 'bloc' ? 'en un bloc' : '5 par jour'}`],
     ['notif', 'bell', 'Notifications', 'Activer, tester, heures'],
+    ['site', 'link', 'Mon site et Zapier', settings.inboxKey ? `Prêt à brancher · ${S.inbox.length} arrivée${S.inbox.length > 1 ? 's' : ''}` : 'Pas encore préparé'],
     ['activity', 'leaf', 'Mon activité', 'SIRET, ACRE, assurance, dates'],
     ['money', 'euro', 'Urssaf, taux et seuils', `${settings.urssafPeriod}, ${String(settings.urssafRate).replace('.', ',')} %, TVA ${euro(settings.tvaThreshold)}`],
     ['rules', 'calendar', 'Mes règles', 'Catalogue des tâches et leurs dates'],
@@ -26,7 +28,7 @@ export function SettingsScreen({ S, settings, all, today, act, onBack, initial =
     ['security', 'lock', 'Sécurité et compte', 'Double authentification, déconnexion'],
   ];
   const hidden = { posts: ['posts', 'edit', 'Ma banque de posts', ''] };
-  const Cur = { lancement: Lancement, reperes: Reperes, posts: Posts, recurring: Recurring, prospection: Prospection, notif: Notifications, activity: Activity, money: MoneySettings, rules: Rules, backup: Backup, security: Security }[sec];
+  const Cur = { lancement: Lancement, reperes: Reperes, posts: Posts, recurring: Recurring, prospection: Prospection, notif: Notifications, site: SiteConnection, activity: Activity, money: MoneySettings, rules: Rules, backup: Backup, security: Security }[sec];
   return html`<div class="screen">
     <div class="topbar"><button class="icon-btn" onClick=${() => (sec ? setSec(null) : onBack())} aria-label="Retour"><${Icon} name="back" /></button>
       <h1 class="grow">${sec ? (sections.find((s) => s[0] === sec) || hidden[sec])[2] : 'Réglages'}</h1></div>

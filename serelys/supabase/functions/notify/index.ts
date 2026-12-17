@@ -1,6 +1,8 @@
 // Programme en ligne de Serelys (fonction Supabase « notify »).
 // - appelé toutes les 15 minutes par la base (pg_cron) : résumés, rappels, visios, battement de cœur ;
-// - appelé par l'appli : clé publique des notifications, notification de test.
+// - appelé par l'appli : clé publique des notifications, notification de test ;
+// - action « inbox » : boîte de réception privée (formulaire du site, réservation de visio, Zapier),
+//   protégée par une clé secrète créée dans l'appli. Rien n'est renvoyé ni affiché.
 // engine.js, catalog.js et dates.js sont copiés depuis serelys/js au moment du déploiement
 // (voir .github/workflows/serelys.yml) : l'appli et ce programme utilisent le même moteur.
 
@@ -9,13 +11,14 @@ import * as webpush from 'jsr:@negrel/webpush@0.5.0';
 import { buildNotification, upcomingEvents } from './engine.js';
 import { mergeSettings } from './catalog.js';
 import { parisNow, weekday } from './dates.js';
+import { cleanInbox, inboxNotification, INBOX_DAILY_MAX } from './inbox.js';
 import { dueSlots, markSent, dueEvents, markEvents, plusMinutes } from './schedule.js';
 
 const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-serelys-inbox',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
@@ -130,8 +133,33 @@ async function userFromRequest(req: Request) {
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   try {
-    const body = await req.json().catch(() => ({}));
+    // Le formulaire d'un site peut envoyer du JSON ou un formulaire classique
+    const type = req.headers.get('content-type') || '';
+    const body: Record<string, any> = type.includes('application/x-www-form-urlencoded') || type.includes('multipart/form-data')
+      ? Object.fromEntries(await req.formData().catch(() => new FormData()))
+      : await req.json().catch(() => ({}));
     const action = body.action || 'cron';
+
+    if (action === 'inbox') {
+      const key = String(req.headers.get('x-serelys-inbox') || body.key || '');
+      if (!/^srl_[0-9a-f]{48}$/.test(key)) return json({ error: 'Accès refusé.' }, 403);
+      const { data: owners, error } = await sb.from('items').select('user_id').eq('kind', 'settings').eq('id', 'main').eq('data->>inboxKey', key).limit(2);
+      if (error) throw error;
+      if (owners?.length !== 1) return json({ error: 'Accès refusé.' }, 403);
+      const userId = owners[0].user_id;
+      const c = cleanInbox(body);
+      if (!c.ok) return c.error === 'spam' ? json({ ok: true }) : json({ error: c.error }, 400);
+      const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+      const { count } = await sb.from('items').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('kind', 'inbox').gte('data->>receivedAt', since);
+      if ((count || 0) >= INBOX_DAILY_MAX) return json({ error: 'Trop d’envois aujourd’hui.' }, 429);
+      await putItem(userId, 'inbox', crypto.randomUUID(), c.data);
+      const n = inboxNotification(c.data);
+      if (n) {
+        const { items } = await loadItems(userId);
+        await sendTo(userId, items, { ...n, tag: `inbox-${Date.now()}`, url: './' }).catch((e) => console.error('push inbox', e));
+      }
+      return json({ ok: true });
+    }
 
     if (action === 'vapid') {
       return json({ publicKey: await webpush.exportApplicationServerKey(await vapidKeys()) });

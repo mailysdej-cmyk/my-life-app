@@ -3,6 +3,7 @@ import { createStore } from './store.js';
 import { computeAll, ficheView, monthCycle, currentLaunchStep, weekMails, prospectionSettings, WEEKDAYS, WHEN } from './engine.js';
 import { parisNow, fmtDate, fmtShort, day, diffDays, addDays, mondayOf } from './dates.js';
 import { migrate } from './migrate.js';
+import { processInbox } from './inbox.js';
 import { mergeSettings, CLIENT_COLORS } from './catalog.js';
 import { Icon, TaskRow, Sheet, Field, Input, Select, Toast, Check, RoutineCard } from './ui.js';
 import { ClientsScreen } from './screens/clients.js';
@@ -16,6 +17,7 @@ const nowISO = () => new Date().toISOString();
 
 let store;
 let migrating = false;
+let sorting = false;
 let toastTimer = null;
 
 function derive(items) {
@@ -33,6 +35,7 @@ function derive(items) {
     posts: vals('post'),
     reperes: vals('repere'),
     push: vals('push'),
+    inbox: vals('inbox'),
     system: items.system || {},
   };
 }
@@ -232,6 +235,16 @@ function App() {
     migrating = true;
     (async () => { for (const w of writes) await store.put(w.kind, w.id, w.data); })().finally(() => { migrating = false; });
   }, [authed, store.status.lastSync]);
+
+  // Ce qui est arrivé du site ou de Zapier : rangé tout seul dans ma prospection, mes clientes et ma fiche
+  useEffect(() => {
+    if (!authed || sorting || migrating || !(store.demo || store.status.lastSync)) return;
+    if (!Object.values(store.items.inbox || {}).some((d) => !d.done)) return;
+    const writes = processInbox(store.items, today, uid);
+    if (!writes.length) return;
+    sorting = true;
+    (async () => { for (const w of writes) await store.put(w.kind, w.id, w.data); })().finally(() => { sorting = false; });
+  }, [authed, store.status.lastSync, store.items.inbox]);
 
   const all = useMemo(() => computeAll(S, today, { monthsAhead: 3 }), [S, today]);
 
