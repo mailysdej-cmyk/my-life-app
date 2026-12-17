@@ -12,7 +12,7 @@ const base = (extra = {}) => ({
   clients: [], prospects: [], manualTasks: [], taskState: {}, invoiceState: {},
   launch: [
     { id: 'site', label: 'Finir le site', order: 1, done: true },
-    { id: 'melodie', label: 'Faire les tests avec Mélodie', order: 2 },
+    { id: 'en-ligne', label: 'Mettre le site en ligne', order: 2 },
     { id: 'entreprise', label: 'Créer l’entreprise', order: 3 },
     { id: 'premiere-cliente', label: 'Trouver ma première cliente', order: 4 },
   ],
@@ -30,7 +30,7 @@ test('Noms des crèches dans les rappels', () => {
 test('Mode lancement : aucune cliente réelle, la cliente test ne compte pas', () => {
   let all = computeAll(base({ clients: [testClient] }), TODAY);
   assert.equal(all.mode, 'lancement');
-  assert.equal(currentLaunchStep(all.launch).label, 'Faire les tests avec Mélodie');
+  assert.equal(currentLaunchStep(all.launch).label, 'Mettre le site en ligne');
   assert.ok(!all.tasks.some((t) => t.key.startsWith('e:boite:')), 'pas de lecture de la boîte Serelys en mode lancement');
   // La cliente test a ses rappels et ils sont notifiés
   const infos = find(all, 'c:T:infos-mail:2026-11');
@@ -47,12 +47,28 @@ test('Mode lancement : aucune cliente réelle, la cliente test ne compte pas', (
 test('Mode lancement : notifications seulement de l’étape en cours (+ clientes test)', () => {
   const s = base();
   let n = buildNotification(s, TODAY, 'summary', { weekly: true });
-  assert.equal(n.body, 'Ma fiche du jour : 1 tâche\n• Faire les tests avec Mélodie', 'la prochaine étape du lancement, ni semaine, ni tâches d’entrepreneuse');
-  assert.equal(buildNotification(s, TODAY, 'reminder').body, 'Il reste 1 chose à cocher :\n• Faire les tests avec Mélodie');
+  assert.equal(n.body, 'Mon lancement : Mettre le site en ligne (étape 2/4)', 'la prochaine étape du lancement, ni semaine, ni tâches d’entrepreneuse');
+  assert.equal(buildNotification(s, TODAY, 'reminder'), null, 'pas de rappel pour l’étape du lancement');
   n = buildNotification(base({ clients: [testClient] }), '2026-11-05', 'summary');
-  assert.match(n.body, /^Ma fiche du jour : \d+ tâches?(, dont \d+ en retard)?\n/);
-  assert.match(n.body, /• Faire les tests avec Mélodie/);
+  assert.match(n.body, /^Mon lancement : Mettre le site en ligne \(étape 2\/4\)\nAujourd’hui : \d+ choses? à ne pas oublier\n/);
   assert.match(n.body, /• Vérifier si j’ai reçu les infos du mois de la crèche Les Essais/);
+  // Réglage « toute ma fiche » : comme avant
+  const full = base({ settings: { ...base().settings, notifLevel: 'complet' } });
+  assert.equal(buildNotification(full, TODAY, 'summary').body, 'Ma fiche du jour : 1 tâche\n• Mettre le site en ligne');
+  assert.equal(buildNotification(full, TODAY, 'reminder').body, 'Il reste 1 chose à cocher :\n• Mettre le site en ligne');
+});
+
+test('Notifications essentielles : rendez-vous et tâches à la main oui, routine et « plus tard » non', () => {
+  const s = base({ manualTasks: [{ id: 'm1', title: 'Appeler le comptable', date: '2026-11-02' }, { id: 'm2', title: 'Visio avec une directrice', date: '2026-11-02T15:00' }] });
+  const n = buildNotification(s, TODAY, 'summary');
+  assert.match(n.body, /• Appeler le comptable/);
+  assert.match(n.body, /• Visio avec une directrice/);
+  const r = buildNotification(s, TODAY, 'reminder');
+  assert.match(r.body, /Appeler le comptable/);
+  assert.doesNotMatch(r.body, /Visio avec une directrice/, 'le rendez-vous a son rappel 1 h avant');
+  // Samedi : pas d'étape du lancement ni de rappel
+  assert.equal(buildNotification(s, '2026-11-07', 'summary'), null);
+  assert.equal(buildNotification(s, '2026-11-07', 'reminder'), null);
 });
 
 test('Mode lancement : échéances légales et paiements, après « Créer l’entreprise » seulement', () => {
@@ -71,10 +87,9 @@ test('Mode lancement : échéances légales et paiements, après « Créer l’e
   assert.equal(find(cfeEarly, 'e:cfe:2026').legalSoon, false);
   const cfeSoon = computeAll(s, '2026-12-11');
   assert.equal(find(cfeSoon, 'e:cfe:2026').legalSoon, true);
-  // Tâche sans échéance légale : visible, jamais notifiée en mode lancement
-  const prix = find(computeAll(s, '2026-11-01'), 'e:prix:2026');
-  assert.ok(prix);
-  assert.equal(notifiable(prix, computeAll(s, '2026-11-01').ctx), false);
+  // « Décider si j’augmente mes prix » : seulement quand j’ai des clientes
+  assert.equal(find(computeAll(s, '2026-11-01'), 'e:prix:2026'), undefined);
+  assert.ok(find(computeAll({ ...s, clients: [realClient] }, '2026-11-01'), 'e:prix:2026'));
 });
 
 test('« Demain » reporte sans mettre en retard', () => {

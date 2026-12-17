@@ -12,10 +12,7 @@ export function LaunchSummary({ all, act }) {
     <div class="spread"><h2 style="margin:0"><${Icon} name="leaf" size=${20} /> Mon lancement</h2><b>${done}/${steps.length}</b></div>
     <div class="progress"><span style=${`width:${steps.length ? Math.round((done / steps.length) * 100) : 0}%`}></span></div>
     ${cur ? html`<div class="small" style="margin-top:8px"><span class="muted">Prochaine étape :</span> <b>${cur.label}</b></div>` : null}
-    <div class="row" style="margin-top:10px">
-      <button class="btn small grow" onClick=${() => act.openSettings('lancement')}>Mon lancement</button>
-      <button class="btn small grow" onClick=${() => act.openSettings('avancement')}>Mon avancement</button>
-    </div>
+    <button class="btn small block" style="margin-top:10px" onClick=${() => act.openSettings('lancement')}>Voir mon lancement</button>
   </div>`;
 }
 
@@ -53,6 +50,9 @@ export function Lancement({ S, all, act }) {
   const history = [...steps.filter((x) => x.done).map((x) => ({ label: x.label, doneAt: x.doneAt })), ...todos.filter((x) => x.doneAt)]
     .sort((a, b) => String(b.doneAt || '').localeCompare(String(a.doneAt || '')));
   return html`
+    <div class="section-title" style="margin-top:0"><span>Où j’en suis</span></div>
+    <${Avancement} all=${all} act=${act} S=${S} />
+    <div class="section-title"><span>Mes étapes</span><span>${steps.filter((x) => x.done).length}/${steps.length}</span></div>
     <p class="small muted" style="margin:0 6px 14px">Une étape à la fois : seule la prochaine apparaît sur ma fiche du jour. Touche une étape pour la modifier.</p>
     <div class="card">
       ${steps.map((x, i) => html`<div class="item" key=${x.id} style=${x === current ? 'font-weight:800' : ''}>

@@ -10,7 +10,7 @@ const PRIO_CHIP = { haute: 'peach', moyenne: 'blue', basse: '' };
 const PRIO_ORDER = ['haute', 'moyenne', 'basse'];
 const STAGE_ORDER = Object.keys(PROSPECT_STAGES);
 
-export function ProspectsScreen({ S, all, today, act, openSettings }) {
+export function ProspectsScreen({ S, all, today, act, openSettings, switcher = null }) {
   const [edit, setEdit] = useState(undefined);
   const [convert, setConvert] = useState(null);
   const [showClosed, setShowClosed] = useState(false);
@@ -66,7 +66,8 @@ export function ProspectsScreen({ S, all, today, act, openSettings }) {
   };
 
   return html`<div class="screen">
-    <div class="topbar"><h1>Prospection</h1><button class="icon-btn" onClick=${openSettings} aria-label="Réglages"><${Icon} name="gear" /></button></div>
+    <div class="topbar"><h1>${switcher ? 'Clientes' : 'Prospection'}</h1><button class="icon-btn" onClick=${openSettings} aria-label="Réglages"><${Icon} name="gear" /></button></div>
+    ${switcher}
     ${(all.ctx.settings.prospection?.url || all.ctx.settings.libraryUrl) ? html`<a class="btn blue block" style="margin-bottom:12px" href=${all.ctx.settings.prospection?.url || all.ctx.settings.libraryUrl} target="_blank" rel="noopener"><${Icon} name="link" /> Ouvrir Ma prospection (Bibliothèque)</a>`
       : html`<button class="btn ghost block small" style="margin-bottom:12px" onClick=${openSettings}>Ajouter le lien de ma Bibliothèque (Réglages › Prospection)</button>`}
     <div class="row" style="margin-bottom:14px">

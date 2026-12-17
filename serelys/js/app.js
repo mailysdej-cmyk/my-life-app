@@ -1,13 +1,12 @@
 import { html, render, useState, useEffect, useMemo } from '../vendor/preact-htm.js';
 import { createStore } from './store.js';
-import { computeAll, ficheView, monthCycle, currentLaunchStep, weekMails, prospectionSettings, WEEKDAYS } from './engine.js';
+import { computeAll, ficheView, monthCycle, currentLaunchStep, weekMails, prospectionSettings, WEEKDAYS, WHEN } from './engine.js';
 import { parisNow, fmtDate, fmtShort, day, diffDays, addDays, mondayOf } from './dates.js';
 import { migrate } from './migrate.js';
 import { mergeSettings, CLIENT_COLORS } from './catalog.js';
-import { Icon, TaskRow, Sheet, Field, Input, Select, Toast, PrivacyHint, Check, RoutineCard } from './ui.js';
+import { Icon, TaskRow, Sheet, Field, Input, Select, Toast, Check, RoutineCard } from './ui.js';
 import { ClientsScreen } from './screens/clients.js';
 import { MoneyScreen } from './screens/money.js';
-import { ProspectsScreen } from './screens/prospects.js';
 import { CardsScreen } from './screens/cards.js';
 import { SettingsScreen } from './screens/settings.js';
 import { LaunchSummary } from './screens/launch.js';
@@ -153,7 +152,10 @@ function TodayScreen({ S, all, today, act, openSettings, banners }) {
     ${fiche.lateRest.length ? html`<div class="small" style="margin:0 6px 8px;font-weight:800;color:var(--rose-d)">En retard (pas cochées les jours d’avant)</div>` : null}
     <div key=${`retard-${sel}`}>${fiche.lateRest.map(row)}</div>
     <div key=${`reste-${sel}`}>${fiche.rest.map(row)}</div>
-    ${!fiche.total ? html`<div class="empty">${isToday ? 'Rien à faire aujourd’hui. Profites-en !' : 'Rien de prévu ce jour-là.'}</div>` : null}
+    ${fiche.ongoing.length ? html`<div class="section-title" style="margin-top:8px"><span>Toujours en cours</span><span>${fiche.ongoing.length}</span></div>
+      <div class="small muted" style="margin:-4px 6px 10px">Pas encore cochées : elles seront encore là ce jour-là si je ne les fais pas avant.</div>` : null}
+    <div key=${`encours-${sel}`}>${fiche.ongoing.map(row)}</div>
+    ${!fiche.total && !fiche.ongoing.length ? html`<div class="empty">${isToday ? 'Rien à faire aujourd’hui. Profites-en !' : sel < today ? 'Rien ce jour-là.' : 'Rien de prévu ce jour-là.'}</div>` : null}
     ${fiche.total && !fiche.remaining.length && isToday ? html`<div class="empty">Tout est coché. Belle journée !</div>` : null}
     <button class="btn small ghost block" style="margin-top:6px" onClick=${() => act.openRecurring()}>Gérer mes tâches récurrentes</button>
     <button class="fab" onClick=${() => act.editManual(null)} aria-label="Ajouter une tâche"><${Icon} name="plus" size=${28} stroke=${2.6} /></button>
@@ -169,23 +171,45 @@ function ManualTaskSheet({ S, task, today, onClose, onSave, onDelete }) {
     <div class="row"><div class="grow"><${Field} label="Date"><${Input} type="date" value=${day(t.date || today)} onChange=${set('date')} /></${Field}></div>
       <div style="width:42%"><${Field} label="Heure (facultatif)"><${Input} type="time" value=${t.time} onChange=${set('time')} /></${Field}></div></div>
     <${Field} label="Cliente (facultatif)"><${Select} value=${t.clientId} onChange=${set('clientId')} empty="Aucune" options=${clients.map((c) => [c.id, c.name])} /></${Field}>
-    <${Field} label="Note"><textarea class="input" value=${t.notes} onInput=${(e) => set('notes')(e.target.value)}></textarea><${PrivacyHint} /></${Field}>
+    <${Field} label="Note"><textarea class="input" value=${t.notes} onInput=${(e) => set('notes')(e.target.value)}></textarea></${Field}>
     <button class="btn primary block" disabled=${!t.title.trim()} onClick=${() => onSave(t)}>Enregistrer</button>
     ${task ? html`<button class="btn ghost block" style="margin-top:8px" onClick=${onDelete}>Supprimer cette tâche</button>` : null}
+  </${Sheet}>`;
+}
+
+// « Pas maintenant… » : passer une fois, ou choisir à partir de quand la tâche revient
+function ManageTaskSheet({ t, all, act, onClose }) {
+  const ref = t.ruleRef;
+  const rule = ref ? (all.ctx.config[ref.list] || []).find((r) => r.id === ref.id) : null;
+  const cur = rule ? (rule.when || (rule.clientsOnly ? 'clientes' : '')) : null;
+  const done = (fn) => async () => { await fn(); onClose(); };
+  return html`<${Sheet} title="Pas maintenant" onClose=${onClose}>
+    <p style="margin-bottom:14px"><b>${t.title}</b></p>
+    <button class="btn block" style="margin-bottom:10px" onClick=${done(() => act.skipTask(t))}>Passer cette fois</button>
+    <p class="small muted" style="margin:0 4px 14px">Elle disparaît de mes fiches. Elle reviendra à sa prochaine date${t.ruleRef?.list === 'yearlyRules' ? ' (l’an prochain)' : ''}.</p>
+    ${rule ? html`<h3>Quand me la proposer ?</h3>
+      ${Object.entries(WHEN).map(([k, label]) => html`<button class=${`btn block small ${cur === k ? 'primary' : 'ghost'}`} style="margin-bottom:8px"
+        onClick=${done(async () => { await act.setRuleWhen(ref, k); act.say(k === 'jamais' ? 'Tâche mise en pause' : `C’est noté : ${label.toLowerCase()}`); })}>${label}</button>`)}
+      <p class="small muted" style="margin:4px 4px 0">Modifiable à tout moment dans Réglages › Mes règles.</p>` : null}
+    ${t.recurringId && !rule ? html`<button class="btn block ghost" style="margin-bottom:8px" onClick=${done(() => act.pauseRecurring(t.recurringId))}>Mettre en pause cette tâche récurrente</button>
+      <button class="btn block ghost small" onClick=${done(() => act.openRecurring())}>Changer sa fréquence ou la condition</button>` : null}
   </${Sheet}>`;
 }
 
 // ---------------------------------------------------------------- Application
 
 const TABS = [
-  ['today', 'Aujourd’hui', 'today'], ['clients', 'Clientes', 'clients'], ['money', 'Mon argent', 'money'],
-  ['prospects', 'Prospection', 'prospect'], ['cards', 'Par cœur', 'cards'],
+  ['today', 'Aujourd’hui', 'today'], ['clients', 'Clientes', 'clients'], ['money', 'Mon argent', 'money'], ['cards', 'Par cœur', 'cards'],
 ];
 
 function App() {
   const [, force] = useState(0);
   const [authed, setAuthed] = useState(store.demo ? true : null);
-  const [tab, setTab] = useState(() => (location.hash.slice(1).split('/')[0] || 'today'));
+  // L'ancien onglet « Prospection » est maintenant dans « Clientes »
+  const [tab, setTabRaw] = useState(() => { const h = location.hash.slice(1).split('/')[0] || 'today'; return h === 'prospects' ? 'clients' : h; });
+  const [clientsView, setClientsView] = useState(() => (location.hash.slice(1).startsWith('prospects') ? 'prospects' : 'clients'));
+  const setTab = (id) => { if (id === 'prospects') { setClientsView('prospects'); setTabRaw('clients'); } else setTabRaw(id); };
+  const [managed, setManaged] = useState(null);
   const [clientId, setClientId] = useState(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [manual, setManual] = useState(undefined);
@@ -196,7 +220,7 @@ function App() {
   useEffect(() => { if (!store.demo) store.session().then((r) => setAuthed(!!r.ok)); }, []);
   useEffect(() => { if (authed) store.load(); }, [authed]);
   useEffect(() => { const i = setInterval(() => setToday(parisNow().date), 60000); return () => clearInterval(i); }, []);
-  useEffect(() => { location.hash = tab; window.scrollTo(0, 0); }, [tab, clientId, settingsOpen]);
+  useEffect(() => { location.hash = tab === 'clients' && clientsView === 'prospects' ? 'prospects' : tab; window.scrollTo(0, 0); }, [tab, clientId, settingsOpen, clientsView]);
 
   const S = useMemo(() => derive(store.items), [store.items]);
   const settings = mergeSettings(S.settings);
@@ -277,10 +301,28 @@ function App() {
     },
     async setMails(t, n) { await store.put('task', `pm:${t.date}`, { sent: Math.max(0, n) }); if (n >= t.target) say('Bravo, objectif du jour atteint !'); },
     openRecurring() { setSettingsOpen('recurring'); },
+    manageTask(t) { setManaged(t); },
+    async skipTask(t) {
+      const st = S.taskState[t.stateKey] || {};
+      await store.put('task', t.stateKey, { ...st, skipped: true, skippedAt: today, title: t.title, clientId: t.clientId || null });
+      say('Passée pour cette fois');
+    },
+    async setRuleWhen(ref, when) {
+      const over = S.settings.config || {};
+      const cur = over[ref.list] || [];
+      const found = cur.find((x) => x.id === ref.id);
+      const patch = { when: when || '', clientsOnly: false };
+      await act.saveSettings({ config: { ...over, [ref.list]: found ? cur.map((x) => (x.id === ref.id ? { ...x, ...patch } : x)) : [...cur, { id: ref.id, ...patch }] } });
+    },
+    async pauseRecurring(id) {
+      const r = S.recurring.find((x) => x.id === id);
+      if (r) await store.put('recurring', id, { ...r, id: undefined, disabled: true });
+      say('Tâche mise en pause (Réglages › Mes tâches récurrentes pour la reprendre)');
+    },
     async saveStep(id, patch) { const cur = S.launch.find((x) => x.id === id) || {}; await store.put('launch', id, { ...cur, id: undefined, ...patch }); },
     async addStep(label) { const order = Math.max(0, ...S.launch.map((x) => x.order || 0)) + 1; await store.put('launch', uid(), { label, order, done: false }); },
     async deleteStep(id) { await store.remove('launch', id); },
-    openClient(id) { setTab('clients'); setClientId(id); setSettingsOpen(false); },
+    openClient(id) { setTab('clients'); setClientsView('clients'); setClientId(id); setSettingsOpen(false); },
     editManual(id) { setManual(id === null ? null : S.manualTasks.find((m) => m.id === id)); },
     async saveClient(c) { await store.put('client', c.id, { ...c, id: undefined }); },
     newClientColor() {
@@ -309,15 +351,15 @@ function App() {
   const openSettings = () => setSettingsOpen(true);
   if (settingsOpen) screen = html`<${SettingsScreen} S=${S} settings=${settings} all=${all} today=${today} act=${act} initial=${typeof settingsOpen === 'string' ? settingsOpen : null} onBack=${() => setSettingsOpen(false)} />`;
   else if (tab === 'today') screen = html`<${TodayScreen} S=${S} all=${all} today=${today} act=${act} openSettings=${openSettings} banners=${banners} />`;
-  else if (tab === 'clients') screen = html`<${ClientsScreen} S=${S} all=${all} today=${today} act=${act} clientId=${clientId} setClientId=${setClientId} openSettings=${openSettings} settings=${settings} />`;
+  else if (tab === 'clients') screen = html`<${ClientsScreen} S=${S} all=${all} today=${today} act=${act} clientId=${clientId} setClientId=${setClientId} openSettings=${openSettings} settings=${settings} view=${clientsView} setView=${setClientsView} />`;
   else if (tab === 'money') screen = html`<${MoneyScreen} S=${S} all=${all} today=${today} act=${act} openSettings=${openSettings} />`;
-  else if (tab === 'prospects') screen = html`<${ProspectsScreen} S=${S} all=${all} today=${today} act=${act} openSettings=${openSettings} />`;
   else screen = html`<${CardsScreen} S=${S} act=${act} openSettings=${openSettings} />`;
 
   return html`${screen}
     <nav class="tabs"><div class="tabs-in">${TABS.map(([id, label, icon]) => html`
       <button class=${`tab ${tab === id && !settingsOpen ? 'on' : ''}`} onClick=${() => { setTab(id); setSettingsOpen(false); if (id === 'clients') setClientId(null); }} aria-current=${tab === id ? 'page' : null}>
         <${Icon} name=${icon} /><span>${label}</span></button>`)}</div></nav>
+    ${managed ? html`<${ManageTaskSheet} t=${managed} all=${all} act=${act} onClose=${() => setManaged(null)} />` : null}
     ${manual !== undefined ? html`<${ManualTaskSheet} S=${S} task=${manual && { ...manual, date: day(manual.date), time: manual.date?.slice(11, 16) || '' }} today=${today}
       onClose=${() => setManual(undefined)}
       onSave=${async (t) => { const id = manual?.id || uid(); await store.put('manual', id, { title: t.title.trim(), date: t.time ? `${day(t.date)}T${t.time}` : day(t.date), clientId: t.clientId || null, notes: t.notes || '' }); setManual(undefined); say('Tâche ajoutée'); }}

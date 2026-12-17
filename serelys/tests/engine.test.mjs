@@ -37,11 +37,11 @@ test('Essentielle en mois offert : tâches mensuelles aux bonnes dates', () => {
   assert.deepEqual(dates('moteurs'), ['2026-11-07', '2026-12-07', '2027-01-07']);
   assert.deepEqual(dates('livraison'), ['2026-11-29', '2026-12-29', '2027-01-29']);
   assert.equal(dates('programme').length, 0, 'pas de programme en Essentiel');
-  assert.equal(find(all, 'c:A:moteurs:2026-11').items.length, 6);
-  // Pas de facture pendant le mois offert ; 1re facture le 1er décembre à 499 €
+  assert.equal(find(all, 'c:A:moteurs:2026-11').items.length, 7, 'Essentiel : 7 moteurs, obligations comprises');
+  // Pas de facture pendant le mois offert ; 1re facture le 1er décembre à 249 €
   assert.equal(inv(all, 'A', '2026-11'), undefined);
   assert.equal(inv(all, 'A', '2026-12').date, '2026-12-01');
-  assert.equal(inv(all, 'A', '2026-12').amount, 499);
+  assert.equal(inv(all, 'A', '2026-12').amount, 249);
   assert.equal(find(all, 'c:A:offert-fin').date, '2026-11-25');
   assert.equal(find(all, 'c:A:ob:oneshots').date, '2026-12-01');
   assert.equal(find(all, 'c:A:ob:oneshots').items.length, 3);
@@ -52,32 +52,33 @@ test('Essentielle en mois offert : tâches mensuelles aux bonnes dates', () => {
   assert.equal(clientStage(baseState().clients[0], TODAY), 'setup');
 });
 
-test('Confort avec une prestation ajoutée à l’essai : 890 puis 980 après l’essai', () => {
+test('Confort 399 € : les anciens ajouts de tâches sont ignorés (plus d’ajout ni d’échange)', () => {
   const all = run(baseState());
-  assert.equal(inv(all, 'B', '2026-11').amount, 890);
-  assert.equal(inv(all, 'B', '2026-12').amount, 890);
-  assert.equal(inv(all, 'B', '2027-01').amount, 980);
-  assert.equal(find(all, 'c:B:essai:visio').date, '2026-12-26');
-  const t = tasksOf(all, 'B');
-  const prog = t.find((x) => x.key === 'c:B:programme:2026-11');
-  assert.equal(prog.date, '2026-11-05'); assert.equal(prog.due, '2026-11-20');
-  assert.match(prog.title, /décembre/);
+  assert.equal(inv(all, 'B', '2026-11').amount, 399);
+  assert.equal(inv(all, 'B', '2026-12').amount, 399);
+  assert.equal(inv(all, 'B', '2027-01').amount, 399);
+  assert.equal(find(all, 'c:B:essai:visio'), undefined, 'plus de « garde-t-elle l’ajout ? »');
+  assert.equal(find(all, 'c:B:visio-proposer:2026-11'), undefined, 'la visio reste au Premium');
+  assert.equal(find(all, 'c:B:programme:2026-11'), undefined, 'les activités du mois sont au Premium');
   const nl = find(all, 'c:B:newsletter-prep:2026-11');
   assert.equal(nl.date, '2026-11-20'); assert.equal(nl.due, '2026-11-24');
   assert.equal(find(all, 'c:B:newsletter-check:2026-11'), undefined);
   assert.equal(find(all, 'c:B:newsletter-check:2026-12').date, '2026-12-02');
-  assert.ok(find(all, 'c:B:visio-proposer:2026-11'), 'la visio ajoutée crée la tâche du 1er');
-  assert.equal(find(all, 'c:B:moteurs:2026-11').items.length, 7, 'Essentiel + newsletter');
+  assert.equal(find(all, 'c:B:moteurs:2026-11').items.length, 9, 'Essentiel + événements + newsletter');
+  assert.ok(find(all, 'c:B:echeances-check:2026-11'), 'obligations dès l’Essentiel');
+  assert.equal(find(all, 'c:B:ob:oneshots').items.length, 4, '+ tableau des tailles de couches');
   assert.equal(find(all, 'c:B:livraison:2027-02'), undefined, 'horizon de 3 mois');
-  // février : livraison le 28
   const allFeb = computeAll(baseState(), '2027-01-15', { monthsAhead: 1 });
   assert.equal(find(allFeb, 'c:B:livraison:2027-02').date, '2027-02-28');
 });
 
-test('Premium filleule : 990 − 50 sur la 1re facture, tâches Premium', () => {
+test('Premium recommandée : 649 − 100 sur la 1re facture, tâches Premium', () => {
   const all = run(baseState());
-  assert.equal(inv(all, 'C', '2026-11').amount, 940);
-  assert.equal(inv(all, 'C', '2026-12').amount, 990);
+  assert.equal(inv(all, 'C', '2026-11').amount, 549);
+  assert.equal(inv(all, 'C', '2026-12').amount, 649);
+  const prog = find(all, 'c:C:programme:2026-11');
+  assert.equal(prog.date, '2026-11-05'); assert.equal(prog.due, '2026-11-20');
+  assert.match(prog.title, /décembre/);
   const rp = find(all, 'c:C:reunion-prep:2026-11');
   assert.equal(rp.date, '2026-11-05'); assert.equal(rp.due, '2026-11-25');
   assert.equal(find(all, 'c:C:cr:2026-11').date, '2026-11-20');
@@ -87,53 +88,49 @@ test('Premium filleule : 990 − 50 sur la 1re facture, tâches Premium', () => 
   assert.equal(find(all, 'c:C:visio-proposer:2026-12').done, false);
   assert.equal(find(all, 'c:C:echeances-check:2026-12').date, '2026-12-07');
   assert.deepEqual(find(all, 'c:C:moteurs:2026-11').items.map((i) => i.label).slice(6),
-    ['Moteur newsletter', 'Moteur rappels événements', 'Moteur obligations', 'Moteur compte rendu des réunions', 'Moteur formation']);
+    ['Moteur obligations', 'Moteur rappels événements', 'Moteur newsletter', 'Moteur compte rendu des réunions', 'Moteur formation']);
   const os = find(all, 'c:C:ob:oneshots');
-  assert.ok(!os.items.some((i) => i.id === 'filleule'), 'Premium : remise de 50 € à la place');
-  assert.equal(os.items.length, 8, '8 documents uniques en Premium');
+  assert.ok(!os.items.some((i) => i.id === 'filleule'), 'plus de document offert : remise de 100 € à la place');
+  assert.equal(os.items.length, 5, '5 documents d’arrivée en Premium');
   assert.equal(find(all, 'c:C:ob:apercu').date, '2026-11-01', 'style personnalisé : tâche séparée');
   assert.equal(find(all, 'c:C:newsletter-check:2026-11'), undefined, 'pas de vérification de newsletter le 1er mois');
-  assert.equal(find(all, 'c:C:newsletter-check:2026-12').date, '2026-12-02');
 });
 
-test('Parrainage : 150 € chez la marraine après paiement de la 1re facture de la filleule', () => {
+test('Parrainage : 50 € chez l’établissement qui recommande, après paiement de la 1re facture du nouveau', () => {
   const s = baseState();
   let all = run(s);
-  assert.equal(inv(all, 'B', '2026-12').amount, 890, 'pas encore de remise');
-  s.invoiceState['inv:C:2026-11'] = { status: 'payee', sentAt: '2026-11-01', paidAt: '2026-11-10', amount: 940 };
+  assert.equal(inv(all, 'B', '2026-12').amount, 399, 'pas encore de remise');
+  s.invoiceState['inv:C:2026-11'] = { status: 'payee', sentAt: '2026-11-01', paidAt: '2026-11-10', amount: 549 };
   all = run(s);
   const dec = inv(all, 'B', '2026-12');
-  assert.equal(dec.amount, 740);
-  assert.ok(dec.discounts.some((d) => d.kind === 'marraine' && d.amount === 150));
-  assert.equal(inv(all, 'B', '2027-01').amount, 980, 'remise utilisée une seule fois');
-  // Report : 2 filleules = 300 € de remise sur une facture de 890 → 0 € puis report
-  s.clients.push({ id: 'D', name: 'Crèche Test D', plan: 'premium', createdAt: TODAY, startDate: '2026-11-01', marraineId: 'B' });
-  s.invoiceState['inv:D:2026-11'] = { status: 'payee', sentAt: '2026-11-01', paidAt: '2026-11-12', amount: 940 };
-  s.invoiceState['inv:B:2026-11'] = { status: 'payee', sentAt: '2026-11-01', paidAt: '2026-11-05', amount: 890 };
+  assert.equal(dec.amount, 349);
+  assert.ok(dec.discounts.some((d) => d.kind === 'marraine' && d.amount === 50));
+  assert.equal(inv(all, 'B', '2027-01').amount, 399, 'remise utilisée une seule fois');
+  // Cumulable : 2 établissements recommandés = 100 €
+  s.clients.push({ id: 'D', name: 'Crèche Test D', plan: 'essentiel', createdAt: TODAY, startDate: '2026-11-01', marraineId: 'B' });
+  s.invoiceState['inv:D:2026-11'] = { status: 'payee', sentAt: '2026-11-01', paidAt: '2026-11-12', amount: 149 };
+  s.invoiceState['inv:B:2026-11'] = { status: 'payee', sentAt: '2026-11-01', paidAt: '2026-11-05', amount: 399 };
   all = run(s);
-  assert.equal(inv(all, 'B', '2026-12').amount, 590);
+  assert.equal(inv(all, 'D', '2026-11').discounts.find((d) => d.kind === 'filleule').amount, 100, '100 € pour tous les forfaits');
+  assert.equal(inv(all, 'B', '2026-12').amount, 299);
 });
 
-test('Changer de forfait ou échanger une prestation recalcule tout', () => {
+test('Changer de forfait recalcule tout, ce qui est coché reste coché', () => {
   const s = baseState();
-  s.clients[0].plan = 'confort';
+  s.clients[0].plan = 'premium';
   let all = run(s);
-  assert.equal(inv(all, 'A', '2026-12').amount, 890);
+  assert.equal(inv(all, 'A', '2026-12').amount, 649);
   assert.ok(find(all, 'c:A:programme:2026-11'));
   assert.equal(find(all, 'c:A:ob:oneshots').items.length, 5);
-  // Échange chez la Confort : récap des heures → suivi des échéances (prix inchangé)
-  s.clients[1].swaps = [{ remove: 'heures', add: 'echeances' }];
+  // Les anciens échanges sont ignorés
+  s.clients[1].swaps = [{ remove: 'heures', add: 'formation' }];
   all = run(s);
-  const mot = find(all, 'c:B:moteurs:2026-11').items.map((i) => i.label);
-  assert.ok(!mot.some((l) => /heures/.test(l)));
-  assert.ok(find(all, 'c:B:echeances-check:2026-11'));
-  assert.equal(inv(all, 'B', '2027-01').amount, 980);
-  // Ce qui a été coché reste coché
-  s.taskState['c:B:programme:2026-11'] = { done: true, doneAt: '2026-11-18' };
-  s.clients[1].addons = [];
+  assert.ok(find(all, 'c:B:moteurs:2026-11').items.some((l) => /heures/.test(l.label)));
+  s.taskState['c:A:programme:2026-11'] = { done: true, doneAt: '2026-11-18' };
+  s.clients[0].plan = 'confort';
+  s.clients[0].plan = 'premium';
   all = run(s);
-  assert.equal(find(all, 'c:B:programme:2026-11').done, true);
-  assert.equal(inv(all, 'B', '2027-01').amount, 890);
+  assert.equal(find(all, 'c:A:programme:2026-11').done, true);
 });
 
 test('Infos du mois : « non » crée la relance puis le rappel du 7', () => {
@@ -152,7 +149,7 @@ test('Infos du mois : « non » crée la relance puis le rappel du 7', () => {
 
 test('Factures : rappel à l’échéance et alerte à +15 jours', () => {
   const s = baseState();
-  s.invoiceState['inv:B:2026-11'] = { status: 'envoyee', sentAt: '2026-11-01', amount: 890 };
+  s.invoiceState['inv:B:2026-11'] = { status: 'envoyee', sentAt: '2026-11-01', amount: 399 };
   const all = run(s, '2026-12-17');
   assert.equal(find(all, 'inv:B:2026-11:rappel').date, '2026-12-01');
   assert.equal(find(all, 'inv:B:2026-11:retard').date, '2026-12-16');
@@ -167,7 +164,7 @@ test('Arrêt : préavis d’un mois, prorata, clôture ; sans préavis pendant l
   let all = run(s, '2027-01-12');
   const feb = inv(all, 'B', '2027-02');
   assert.equal(feb.prorata.served, 10);
-  assert.equal(feb.amount, Math.round(980 * 10 / 28 * 100) / 100);
+  assert.equal(feb.amount, Math.round(399 * 10 / 28 * 100) / 100);
   assert.equal(inv(all, 'B', '2027-03'), undefined);
   const cl = find(all, 'c:B:cloture');
   assert.equal(cl.date, '2027-02-11'); assert.equal(cl.due, '2027-03-12'); assert.equal(cl.items.length, 5);
@@ -222,8 +219,9 @@ test('Mise en place : barre de progression', () => {
   assert.equal(p.done, 4);
 });
 
-test('Notifications : résumé à 8 h, rappels seulement s’il reste des tâches', () => {
+test('Notifications « toute ma fiche » : résumé à 8 h, rappels seulement s’il reste des tâches', () => {
   const s = baseState();
+  s.settings.notifLevel = 'complet';
   const sum = buildNotification(s, '2026-11-05', 'summary');
   assert.match(sum.title, /jeudi 5 novembre/);
   assert.match(sum.body, /^Ma fiche du jour : \d+ tâches(, dont \d+ en retard)?\n• /);
@@ -235,7 +233,7 @@ test('Notifications : résumé à 8 h, rappels seulement s’il reste des tâche
   for (const i of all.invoices) if (i.date <= '2026-11-05') s.invoiceState[i.key] = { status: 'payee', sentAt: i.date, paidAt: i.date, amount: i.amount };
   assert.equal(buildNotification(s, '2026-11-05', 'reminder'), null);
   // Lundi : une seule notification, avec la semaine dedans
-  const w = buildNotification(baseState(), '2026-11-09', 'summary', { weekly: true });
+  const w = buildNotification({ ...baseState(), settings: { ...baseState().settings, notifLevel: 'complet' } }, '2026-11-09', 'summary', { weekly: true });
   assert.match(w.body, /Cette semaine : \d+ tâches, dont 1 visio/);
   // Rien à faire → aucune notification, même à 8 h
   assert.equal(buildNotification(s, '2026-11-05', 'summary'), null);

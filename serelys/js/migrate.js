@@ -2,7 +2,7 @@
 // Avant chaque mise à jour, une copie complète des données est enregistrée (kind « backup »).
 import { DEFAULT_CONFIG } from './catalog.js';
 
-export const DATA_VERSION = 4;
+export const DATA_VERSION = 5;
 const SKIP = new Set(['push', 'system', 'backup']);
 
 // items = { kind: { id: data } }. Renvoie la liste des écritures à faire, dans l'ordre.
@@ -18,7 +18,8 @@ export function migrate(items, today) {
   if (version < 2) migrateV2(items, settings, today, writes);
   if (version < 3) migrateV3(items, writes);
   if (version < 4) migrateV4(items, writes);
-  writes.push({ kind: 'settings', id: 'main', data: { ...settings, trackingStart: settings.trackingStart || today, launchSeeded: true,
+  const config = version < 5 ? migrateV5Config(settings.config) : settings.config;
+  writes.push({ kind: 'settings', id: 'main', data: { ...settings, ...(config ? { config } : {}), trackingStart: settings.trackingStart || today, launchSeeded: true,
     prospection: settings.prospection || { enabled: true, goal: 25, mode: 'quotidien', blocDay: 1 }, siteOnline: !!settings.siteOnline, dataVersion: DATA_VERSION } });
   return writes;
 }
@@ -78,4 +79,14 @@ function migrateV4(items, writes) {
     const r = items.recurring?.[id];
     if (r && !r.disabled) writes.push({ kind: 'recurring', id, data: { ...r, disabled: true } });
   }
+}
+
+// v5 : nouvelle offre du 2 décembre 2026 (249 / 399 / 649 €, plus d'échange ni d'ajout, parrainage 50 € / 100 €,
+// nouveaux documents d'arrivée). Les anciens réglages de prix et de documents sont retirés pour prendre les nouveaux.
+const OLD_OFFER_KEYS = ['plans', 'addonPrice', 'maxSwaps', 'maxAddons', 'filleulePremiumDiscount', 'parrainageCredit', 'oneshots'];
+export function migrateV5Config(config) {
+  if (!config || typeof config !== 'object') return config;
+  const next = { ...config };
+  for (const k of OLD_OFFER_KEYS) delete next[k];
+  return next;
 }

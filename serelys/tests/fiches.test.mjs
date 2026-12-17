@@ -45,7 +45,11 @@ test('Fiche du jour : non cochée hier → aujourd’hui, en retard ; fiches à 
   s.taskState['r:d:2026-11-04'] = { done: true };
   const all = computeAll(s, '2026-11-05');
   const today = ficheView(all, '2026-11-05', '2026-11-05');
-  assert.ok(today.late.some((t) => t.key === 'r:d:2026-11-03'), 'pas cochée mardi → en retard jeudi');
+  assert.ok(!today.late.some((t) => t.key === 'r:d:2026-11-03'), 'pas cochée mardi : ne s’empile pas, celle d’aujourd’hui suffit');
+  // Celle du vendredi d'avant, pas cochée : en retard jusqu'au vendredi suivant
+  const s2 = base({ recurring: [{ id: 'v', title: 'Faire le résumé de ma semaine', scope: 'me', freq: { type: 'weekdays', weekdays: [5] } }] });
+  const thu = ficheView(computeAll(s2, '2026-11-05'), '2026-11-05', '2026-11-05');
+  assert.deepEqual(thu.late.map((t) => t.key), ['r:v:2026-10-30']);
   assert.ok(!today.late.some((t) => t.key === 'r:d:2026-11-04'), 'cochée mercredi');
   assert.ok(today.items.some((t) => t.key === 'r:d:2026-11-05'));
   const friday = ficheView(all, '2026-11-06', '2026-11-05');
@@ -98,6 +102,7 @@ test('Prospection en un bloc : 25 le jour choisi, puis reporté au lendemain', (
 test('Notifications : 8 h résumé de la fiche, vendredi 12 h mails manquants', () => {
   const s = base({ recurring: [{ id: 'v', title: 'Faire le résumé de ma semaine', scope: 'me', freq: { type: 'weekdays', weekdays: [5] } }] });
   s.settings.trackingStart = '2026-11-06';
+  s.settings.notifLevel = 'complet';
   s.settings.prospection = { enabled: true, goal: 25, mode: 'quotidien' };
   s.taskState['pm:2026-11-02'] = { sent: 5 };
   s.taskState['pm:2026-11-03'] = { sent: 5 };
@@ -130,7 +135,7 @@ test('Mise à jour des données v2 → v3 : sauvegarde, puis tâches de départ,
   assert.equal(resume.title, 'Mon résumé à moi', 'ma version modifiée est gardée');
   assert.equal(resume.disabled, true, 'mise en pause : remplacée par le point du vendredi');
   const st = w.find((x) => x.kind === 'settings').data;
-  assert.equal(st.dataVersion, 4);
+  assert.equal(st.dataVersion, 5);
   assert.equal(st.libraryUrl, 'https://example.org');
   assert.deepEqual(st.prospection, { enabled: true, goal: 25, mode: 'quotidien', blocDay: 1 });
 });

@@ -5,20 +5,21 @@
 
 export const DEFAULT_CONFIG = {
   plans: {
-    essentiel: { label: 'Essentiel', price: 499, rank: 1 },
-    confort: { label: 'Confort', price: 890, rank: 2 },
-    premium: { label: 'Premium', price: 990, rank: 3 },
+    essentiel: { label: 'Essentiel', price: 249, rank: 1 },
+    confort: { label: 'Confort', price: 399, rank: 2 },
+    premium: { label: 'Premium', price: 649, rank: 3 },
   },
-  addonPrice: 90,
-  maxSwaps: 2,
-  maxAddons: 2,
+  // Depuis le 2 décembre 2026 : plus d'échange ni d'ajout de tâches, on passe au forfait supérieur.
+  addonPrice: 0,
+  maxSwaps: 0,
+  maxAddons: 0,
   paymentDays: 30,
   lateDays: 15,
-  filleulePremiumDiscount: 50,
-  parrainageCredit: 150,
+  filleuleDiscount: 100,        // remise sur la 1re facture de l'établissement recommandé (tous les forfaits)
+  parrainageCredit: 50,         // remise pour l'établissement qui recommande, par établissement devenu client
   prospectFollowUpDays: 7,
 
-  // Prestations récurrentes (échangeables / ajoutables). « plan » = forfait d'origine.
+  // Tâches de chaque forfait. « plan » = le premier forfait qui la contient (les forfaits du dessus l'ont aussi).
   services: [
     { id: 'mails', label: 'Moteur mails', plan: 'essentiel', moteur: 'Moteur mails' },
     { id: 'paiement', label: 'Rappels de paiement', plan: 'essentiel', moteur: 'Moteur rappels paiement' },
@@ -26,11 +27,13 @@ export const DEFAULT_CONFIG = {
     { id: 'pieces', label: 'Rappels de pièces', plan: 'essentiel', moteur: 'Moteur rappels pièces' },
     { id: 'heures', label: 'Récap des heures', plan: 'essentiel', moteur: 'Moteur heures (récap envoyé le 6)' },
     { id: 'infos', label: 'Mail « infos du mois »', plan: 'essentiel', moteur: 'Moteur infos du mois' },
-    { id: 'programme', label: 'Programme du mois (kit)', plan: 'confort', deliverables: ['Kit du mois de {mois1} (programme d’activités et matériel)'] },
+    { id: 'echeances', label: 'Suivi des obligations (formations, sécurité, PMI, Caf, employeur)', plan: 'essentiel', moteur: 'Moteur obligations' },
+    { id: 'preinscriptions', label: 'Redirection vers les préinscriptions', plan: 'essentiel' },
+    { id: 'evenements', label: 'Rappels d’événements', plan: 'confort', moteur: 'Moteur rappels événements' },
     { id: 'newsletter', label: 'Newsletter', plan: 'confort', moteur: 'Moteur newsletter' },
-    { id: 'visio', label: 'Visio de suivi mensuelle', plan: 'premium' },
-    { id: 'evenements', label: 'Rappels d’événements', plan: 'premium', moteur: 'Moteur rappels événements' },
-    { id: 'echeances', label: 'Suivi des obligations (formations, sécurité, PMI, Caf)', plan: 'premium', moteur: 'Moteur obligations' },
+    { id: 'programme', label: 'Thème et 20 activités du mois, avec le matériel (kit)', plan: 'premium', deliverables: ['Kit du mois de {mois1} (thème, activités et matériel)'] },
+    { id: 'reponse', label: 'Réponse sous 24 h ouvrées', plan: 'premium' },
+    { id: 'visio', label: 'Visio de suivi chaque mois si besoin (20-30 min)', plan: 'premium' },
     { id: 'reunion', label: 'Réunion d’équipe (ordre du jour et compte rendu)', plan: 'premium', moteur: 'Moteur compte rendu des réunions', deliverables: ['Ordre du jour de la réunion d’équipe de {mois1}'] },
     { id: 'formation', label: 'Idée de formation du mois', plan: 'premium', moteur: 'Moteur formation' },
   ],
@@ -58,37 +61,39 @@ export const DEFAULT_CONFIG = {
 
   // Mes tâches d'entrepreneuse. legal = date limite légale ou paiement : notifiée
   // quelques jours avant l'échéance, même en mode lancement (une fois l'entreprise créée).
+  // when = à partir de quand la tâche apparaît : 'entreprise' (entreprise créée), 'clientes'
+  // (au moins une vraie cliente), 'jamais' (en pause). Sans when : tout de suite.
   myRules: [
-    { id: 'zapier', day: 1, title: 'Vérifier mon abonnement Zapier', note: 'Et le nombre de tâches utilisées.', legal: true },
-    { id: 'anthropic', day: 1, title: 'Vérifier mon crédit Anthropic (API)', legal: true },
+    { id: 'zapier', day: 1, title: 'Vérifier mon abonnement Zapier', note: 'Et le nombre de tâches utilisées.', legal: true, when: 'clientes' },
+    { id: 'anthropic', day: 1, title: 'Vérifier mon crédit Anthropic (API)', legal: true, when: 'clientes' },
   ],
   // Chaque jour du lundi au vendredi (une seule tâche pour toutes les clientes, seulement avec des clientes)
   weekdayRules: [
-    { id: 'boite', title: 'Lire la boîte Serelys', note: 'Alertes des moteurs et questions des directrices.', clientsOnly: true },
+    { id: 'boite', title: 'Lire la boîte Serelys', note: 'Alertes des moteurs et questions des directrices.', when: 'clientes' },
   ],
   // Chaque année (MM-JJ)
   yearlyRules: [
-    { id: 'revenus', date: '05-01', title: 'Déclarer mes revenus d’auto-entrepreneuse aux impôts', legal: true },
-    { id: 'regles-obligations', date: '09-01', title: 'Mettre à jour les tableaux des obligations des crèches Premium', note: 'Revérifier d’abord les règles.' },
-    { id: 'idees-formation', date: '10-01', title: 'Mettre à jour les idées de formation des crèches Premium', note: 'Revérifier d’abord les idées.' },
-    { id: 'prix', date: '11-01', title: 'Décider si j’augmente mes prix', note: 'Prévenir chaque crèche 2 mois avant.' },
-    { id: 'programme-annee', date: '12-01', title: 'Préparer le programme d’activités de l’an prochain' },
-    { id: 'cfe', date: '12-01', due: '12-15', title: 'Payer la CFE', note: 'Avant le 15 décembre.', legal: true },
+    { id: 'revenus', date: '05-01', title: 'Déclarer mes revenus d’auto-entrepreneuse aux impôts', legal: true, when: 'entreprise' },
+    { id: 'regles-obligations', date: '09-01', title: 'Mettre à jour les tableaux des obligations de mes crèches', note: 'Revérifier d’abord les règles.', when: 'clientes' },
+    { id: 'idees-formation', date: '10-01', title: 'Mettre à jour les idées de formation des crèches Premium', note: 'Revérifier d’abord les idées.', when: 'clientes' },
+    { id: 'prix', date: '11-01', title: 'Décider si j’augmente mes prix', note: 'Prévenir chaque crèche 2 mois avant.', when: 'clientes' },
+    { id: 'programme-annee', date: '12-01', title: 'Préparer le programme d’activités de l’an prochain', when: 'clientes' },
+    { id: 'cfe', date: '12-01', due: '12-15', title: 'Payer la CFE', note: 'Avant le 15 décembre.', legal: true, when: 'entreprise' },
   ],
 
   // Mode lancement : checklist de départ (modifiable dans l'onglet Aujourd'hui)
   launchSteps: [
     { id: 'site', label: 'Finir le site' },
-    { id: 'melodie', label: 'Faire les tests avec Mélodie' },
+    { id: 'en-ligne', label: 'Mettre le site en ligne' },
     { id: 'entreprise', label: 'Créer l’entreprise' },
     { id: 'premiere-cliente', label: 'Trouver ma première cliente' },
   ],
   legalNoticeDays: 5,
 
   oneshots: {
-    essentiel: ['Planning type 35 h', 'Tableau des tailles de couches', 'Tableau contacts parents'],
-    confort: ['Protocole stagiaire et agent d’entretien', 'Liste de partenaires locaux'],
-    premium: ['Récapitulatifs de devis', 'Fiches de transmission', 'Feuilles to-do list'],
+    essentiel: ['Planning type 35 h', 'Fiches de transmission', 'Tableau contacts parents'],
+    confort: ['Tableau des tailles de couches'],
+    premium: ['To-do lists (ouverture et fermeture, semaine de la direction, priorités)'],
   },
 
   docsToReceive: [
@@ -99,9 +104,9 @@ export const DEFAULT_CONFIG = {
   ],
 
   setupItems: [
-    { id: 'tableaux', label: 'Créer ses tableaux dans son Drive (tableau de rappels, tableau des heures)' },
-    { id: 'onglet-familles', label: 'Créer l’onglet « Familles »', minPlan: 'confort' },
-    { id: 'tableaux-premium', label: 'Créer l’onglet « Événements », le tableau des obligations et le tableau « Idées de formation »', minPlan: 'premium' },
+    { id: 'tableaux', label: 'Créer ses tableaux dans son Drive (tableau de rappels, tableau des heures, tableau des obligations)' },
+    { id: 'onglet-familles', label: 'Créer les onglets « Familles » et « Événements »', minPlan: 'confort' },
+    { id: 'tableaux-premium', label: 'Créer le tableau « Idées de formation »', minPlan: 'premium' },
     { id: 'moteurs', label: 'Copier et brancher ses moteurs : {moteurs}' },
     { id: 'filtre', label: 'Poser le filtre santé dans sa boîte' },
     { id: 'perso', label: 'Personnaliser (coordonnées, horaires, tarifs, signature, mention « assistant automatique »)' },
@@ -137,6 +142,7 @@ export const DEFAULT_SETTINGS = {
   goalClients: 2,               // 1er objectif (compléter le chômage)
   goalClients2: 5,              // 2e objectif (remplacer mon salaire)
   notifTimes: { summary: '08:00', reminders: ['10:00', '12:00'], weekly: '08:00' },
+  notifLevel: 'essentiel',      // 'essentiel' (lancement, rendez-vous, échéances) ou 'complet' (toute la fiche)
   libraryUrl: '',
   config: {},                   // surcharges de « Mes règles »
 };
