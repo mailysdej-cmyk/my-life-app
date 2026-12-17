@@ -1,7 +1,7 @@
 import { html, useState, useMemo } from '../../vendor/preact-htm.js';
 import { Icon, Sheet, Field, Input, TextLine, Text, Seg, Switch, Select, TaskRow, euro, fmtDate, fmtShort } from '../ui.js';
 import { clientDates, clientStage, clientServices, monthlyPrice, onboardingProgress, STAGES, STYLES, makeContext } from '../engine.js';
-import { ProspectsScreen } from './prospects.js';
+import { ProspectsScreen, journalLabel } from './prospects.js';
 import { addMonthsYm, firstOf, lastOf, ym, day, monthLabel, addDays, addMonths, isDate } from '../dates.js';
 
 const STAGE_CHIP = { prospect: '', setup: 'blue', offert: 'rose', active: 'sage', preavis: 'peach', ancienne: '' };
@@ -180,6 +180,8 @@ function ClientDetail({ S, all, today, act, c, onBack, settings }) {
       <div class="grow"><${Field} label="Devis accepté le"><${Input} type="date" value=${c.quoteAccepted || ''} onChange=${(v) => save({ quoteAccepted: v || null })} /></${Field}></div></div>
       ${!settings.aeCreated ? html`<div class="warn small"><${Icon} name="lock" size=${14} /> Bouton « Envoyer le devis » bloqué : aucun devis ni facture avant d’avoir ton SIRET. Coche « Auto-entreprise créée » dans Réglages.</div>` : null}
       <${Field} label="Visio de signature"><${Input} type="datetime-local" value=${c.signatureVisioDate || ''} onChange=${(v) => save({ signatureVisioDate: v || null })} /></${Field}>
+      ${c.contractSentDate ? html`<div class="kv"><span>Contrat envoyé le</span><b>${fmtDate(c.contractSentDate)}</b></div>` : null}
+      ${c.journal?.length ? html`<div class="small muted" style="margin:6px 0 10px">${c.journal.map((j) => `${journalLabel(j)} le ${fmtShort(j.date)}`).join(' · ')}</div>` : null}
       <${Field} label="Contrat signé reçu le"><${Input} type="date" value=${c.contractSignedDate || ''} onChange=${(v) => save({ contractSignedDate: v || null })} /></${Field}>
       ${steps.length ? html`<h3>Étapes</h3>${steps.map((t) => html`<${TaskRow} key=${t.key} t=${t} today=${today} act=${act} showClient=${false} />`)}` : null}
     </div>

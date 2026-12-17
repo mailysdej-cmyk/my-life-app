@@ -5,6 +5,9 @@ import { day } from '../dates.js';
 import { importProspects } from '../csv.js';
 import { NewClient } from './clients.js';
 
+const JOURNAL = { contact: 'Demande de contact (site)', visio: 'Visio réservée (site)' };
+const DOCS = { devis: 'Devis envoyé', contrat: 'Contrat envoyé', forfaits: 'Forfaits envoyés', autre: 'Document envoyé' };
+export const journalLabel = (j) => (j.type === 'envoi' ? DOCS[j.doc] || DOCS.autre : JOURNAL[j.type] || j.type);
 const CHIP = { a_contacter: '', contactee: 'blue', visio: 'sage', devis: 'peach', cliente: 'sage', non: 'rose' };
 const PRIO_CHIP = { haute: 'peach', moyenne: 'blue', basse: '' };
 const PRIO_ORDER = ['haute', 'moyenne', 'basse'];
@@ -49,6 +52,7 @@ export function ProspectsScreen({ S, all, today, act, openSettings, switcher = n
         <span class=${`chip ${PRIO_CHIP[p.priorite || 'moyenne']}`}>Priorité ${PRIORITIES[p.priorite || 'moyenne'].toLowerCase()}</span>
       </div>
       ${p.pourquoi ? html`<p class="small" style="margin-top:8px">${p.pourquoi}</p>` : null}
+      ${p.journal?.length ? html`<div class="row wrap" style="gap:6px;margin-top:8px">${p.journal.slice(-2).map((j) => html`<span class="chip blue">${journalLabel(j)} · ${fmtShort(j.date)}</span>`)}</div>` : null}
       ${f && !f.done ? html`<div class=${`banner ${f.date <= today ? 'warn' : 'info'}`} style="margin:10px 0 0;padding:10px 12px">
         <div class="grow">${f.late || f.date <= today ? 'Contactée il y a 7 jours sans nouvelles : la relancer ?' : `Relance prévue le ${fmtShort(f.date)}`}</div>
         ${f.date <= today ? html`<button class="btn small" onClick=${() => act.toggle(f)}>Relancée</button>` : null}</div>` : null}
@@ -119,6 +123,7 @@ function ProspectSheet({ p, today, clients, onClose, onSave, onDelete }) {
     <${Field} label="Prénom de la directrice"><${Input} value=${v.directorFirstName} onChange=${set('directorFirstName')} /></${Field}>
     <${Field} label="Notes">${area('notes')}<${PrivacyHint} /></${Field}>
     ${p?.firstContact ? html`<p class="small muted" style="margin-bottom:10px">Premier contact : ${fmtDate(p.firstContact)}</p>` : null}
+    ${p?.journal?.length ? html`<h3>Arrivé tout seul</h3>${p.journal.map((j) => html`<div class="kv"><span>${journalLabel(j)}${j.subject ? html`<div class="small muted">${j.subject}</div>` : null}</span><b class="small">${fmtDate(j.date)}</b></div>`)}` : null}
     <button class="btn primary block" disabled=${!v.name?.trim()} onClick=${() => onSave({ ...v, name: v.name.trim(), entreprise: (v.entreprise || '').trim() })}>Enregistrer</button>
     ${p ? html`<button class="btn ghost block" style="margin-top:8px" onClick=${onDelete}>Supprimer</button>` : null}
   </${Sheet}>`;
