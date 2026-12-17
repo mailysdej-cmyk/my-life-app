@@ -209,9 +209,14 @@ export function TaskRow({ t, today, act, showClient = true, showDate = true, day
       ${t.recurringId === 'routine-post' && act.S ? html`<${PostBox} S=${act.S} act=${act} t=${t} />` : null}
       ${t.openTab && act.openTab ? html`<div class="row" style="margin-top:10px" onClick=${(e) => e.stopPropagation()}><button class="btn small" onClick=${() => act.openTab(t.openTab)}><${Icon} name="cards" size=${15} /> Ouvrir mes réponses</button></div>` : null}
       ${t.link && !t.prosp ? html`<div class="row" style="margin-top:10px" onClick=${(e) => e.stopPropagation()}><a class="btn small" href=${t.link} target="_blank" rel="noopener"><${Icon} name="link" size=${15} /> Ouvrir</a></div>` : null}
-      ${!t.done && !t.question && !t.prosp && !t.todo && !t.launch && t.recurringId !== 'routine-post' && act.snooze && !(t.daily || t.kind === 'event' || t.date > today) ? html`<div class="row" style="margin-top:12px" onClick=${(e) => e.stopPropagation()}>
-        <button class="btn small" onClick=${() => act.snooze(t)}>Demain</button>
-      </div>` : null}
+      ${(() => {
+        const canSnooze = !t.done && !t.question && !t.prosp && !t.todo && !t.launch && t.recurringId !== 'routine-post' && act.snooze && !(t.daily || t.kind === 'event' || t.date > today);
+        const canManage = !t.done && act.manageTask && (t.ruleRef || (t.recurringId && t.mine) || (t.late && !t.clientId && !t.manual && !t.launch));
+        return canSnooze || canManage ? html`<div class="row wrap" style="margin-top:12px" onClick=${(e) => e.stopPropagation()}>
+          ${canSnooze ? html`<button class="btn small" onClick=${() => act.snooze(t)}>Demain</button>` : null}
+          ${canManage ? html`<button class="btn small ghost" onClick=${() => act.manageTask(t)}>Pas maintenant…</button>` : null}
+        </div>` : null;
+      })()}
       ${t.question && !st.answer ? html`<div class="row wrap" style="margin-top:12px" onClick=${(e) => e.stopPropagation()}>
         <button class="btn small primary" onClick=${() => act.answer(t, 'oui')}>Oui, reçues</button>
         <button class="btn small peach" onClick=${() => act.answer(t, 'non')}>Non</button>

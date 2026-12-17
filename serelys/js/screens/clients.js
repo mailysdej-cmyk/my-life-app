@@ -1,16 +1,22 @@
 import { html, useState, useMemo } from '../../vendor/preact-htm.js';
 import { Icon, Sheet, Field, Input, TextLine, Text, Seg, Switch, Select, TaskRow, euro, fmtDate, fmtShort } from '../ui.js';
 import { clientDates, clientStage, clientServices, monthlyPrice, onboardingProgress, STAGES, STYLES, makeContext } from '../engine.js';
+import { ProspectsScreen } from './prospects.js';
 import { addMonthsYm, firstOf, lastOf, ym, day, monthLabel, addDays, addMonths, isDate } from '../dates.js';
 
 const STAGE_CHIP = { prospect: '', setup: 'blue', offert: 'rose', active: 'sage', preavis: 'peach', ancienne: '' };
 
 export function ClientsScreen(p) {
-  const { S, all, today, act, clientId, setClientId, openSettings } = p;
+  const { S, all, today, act, clientId, setClientId, openSettings, view = 'clients', setView = () => {} } = p;
   const [wizard, setWizard] = useState(false);
   const [showOld, setShowOld] = useState(false);
   const c = clientId && S.clients.find((x) => x.id === clientId);
   if (c) return html`<${ClientDetail} ...${p} c=${c} onBack=${() => setClientId(null)} />`;
+  // Clientes et prospection dans le même onglet : un petit sélecteur en haut
+  const openProspects = S.prospects.filter((x) => x.stage !== 'non' && !(x.stage === 'cliente' && x.clientId)).length;
+  const switcher = html`<div style="margin-bottom:16px"><${Seg} value=${view} onChange=${setView}
+    options=${[['clients', `Mes clientes${S.clients.length ? ` (${S.clients.filter((x) => clientStage(x, today) !== 'ancienne').length})` : ''}`], ['prospects', `Prospection${openProspects ? ` (${openProspects})` : ''}`]]} /></div>`;
+  if (view === 'prospects') return html`<${ProspectsScreen} S=${S} all=${all} today=${today} act=${act} openSettings=${openSettings} switcher=${switcher} />`;
   const config = all.ctx.config;
   const withStage = S.clients.map((x) => ({ c: x, stage: clientStage(x, today) }));
   const order = ['setup', 'offert', 'active', 'preavis', 'prospect'];
@@ -28,7 +34,8 @@ export function ClientsScreen(p) {
     </button>`;
   };
   return html`<div class="screen">
-    <div class="topbar"><h1>Mes clientes</h1><button class="icon-btn" onClick=${openSettings} aria-label="Réglages"><${Icon} name="gear" /></button></div>
+    <div class="topbar"><h1>Clientes</h1><button class="icon-btn" onClick=${openSettings} aria-label="Réglages"><${Icon} name="gear" /></button></div>
+    ${switcher}
     <button class="btn primary block" style="margin-bottom:20px" onClick=${() => setWizard(true)}><${Icon} name="plus" /> Nouvelle cliente</button>
     ${current.length ? current.map(card) : html`<div class="empty">Aucune cliente pour l’instant. Appuie sur « Nouvelle cliente ».</div>`}
     ${old.length ? html`<div class="section-title"><button class="btn ghost small" onClick=${() => setShowOld(!showOld)}>Anciennes clientes (${old.length})</button></div>${showOld ? old.map(card) : null}` : null}
@@ -143,21 +150,21 @@ function ClientDetail({ S, all, today, act, c, onBack, settings }) {
       <h3>Ses prestations</h3>
       <div class="row wrap">${services.map((s) => html`<span class="chip ${s.plan === c.plan ? '' : 'blue'}">${s.label}</span>`)}</div>
 
-      <h3>Échanges (prix inchangé, ${config.maxSwaps} max)</h3>
+      ${config.maxSwaps ? html`<h3>Échanges (prix inchangé, ${config.maxSwaps} max)</h3>
       ${(c.swaps || []).map((sw, i) => html`<div class="row" style="margin-bottom:8px">
         <span class="grow small"><b>${config.services.find((s) => s.id === sw.remove)?.label}</b> → <b>${config.services.find((s) => s.id === sw.add)?.label}</b></span>
         <button class="btn small ghost" onClick=${() => save({ swaps: c.swaps.filter((_, j) => j !== i) })}>Annuler</button></div>`)}
       ${(c.swaps || []).length < config.maxSwaps ? html`<${SwapForm} own=${own.filter((s) => svc.has(s.id))} others=${others} planLabel=${planLabel}
-        onAdd=${(sw) => save({ swaps: [...(c.swaps || []), sw] })} />` : null}
+        onAdd=${(sw) => save({ swaps: [...(c.swaps || []), sw] })} />` : null}` : null}
 
-      <h3>Ajouts (+${config.addonPrice} €/mois chacun, ${config.maxAddons} max)</h3>
+      ${config.maxAddons ? html`<h3>Ajouts (+${config.addonPrice} €/mois chacun, ${config.maxAddons} max)</h3>
       ${(c.addons || []).map((a, i) => html`<div class="stack" style="margin-bottom:12px">
         <div class="row"><span class="grow"><b>${config.services.find((s) => s.id === a.service)?.label}</b></span>
           <button class="btn small ghost" onClick=${() => save({ addons: c.addons.filter((_, j) => j !== i) })}>Retirer</button></div>
         <${Field} label="Fin de l’essai gratuit (facultatif)"><${Input} type="date" value=${a.trialEnd || ''}
           onChange=${(v) => save({ addons: c.addons.map((x, j) => (j === i ? { ...x, trialEnd: v || null } : x)) })} /></${Field}></div>`)}
       ${(c.addons || []).length < config.maxAddons && higher.length ? html`<${Select} value="" empty="+ Ajouter une prestation d’un forfait supérieur"
-        options=${higher.map((s) => [s.id, `${s.label} (${planLabel(s)})`])} onChange=${(v) => v && save({ addons: [...(c.addons || []), { service: v, trialEnd: null, since: today }] })} />` : null}
+        options=${higher.map((s) => [s.id, `${s.label} (${planLabel(s)})`])} onChange=${(v) => v && save({ addons: [...(c.addons || []), { service: v, trialEnd: null, since: today }] })} />` : null}` : html`<p class="small muted" style="margin-top:12px">Pour avoir plus de tâches, elle passe au forfait supérieur, au début du mois suivant.</p>`}
     </div>
 
     <div class="card">

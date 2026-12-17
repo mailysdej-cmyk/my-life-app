@@ -1,20 +1,20 @@
 import { html, useState, useEffect } from '../../vendor/preact-htm.js';
 import { Icon, Field, Input, TextLine, Seg, Switch, Select, euro, fmtDate } from '../ui.js';
 import { DEFAULT_CONFIG } from '../catalog.js';
-import { describeFreq, prospectionSettings, WEEKDAYS, GATES } from '../engine.js';
+import { describeFreq, prospectionSettings, WEEKDAYS, GATES, WHEN } from '../engine.js';
 import { Sheet, PrivacyHint } from '../ui.js';
 import { enablePush, disablePush, isIOS, isStandalone, pushSupported, thisDeviceId } from '../push.js';
 import { day } from '../dates.js';
-import { Avancement, Lancement } from './launch.js';
+import { Lancement } from './launch.js';
 import { Reperes, Posts } from './reperes.js';
 
 export function SettingsScreen({ S, settings, all, today, act, onBack, initial = null }) {
-  const [sec, setSec] = useState(initial);
+  // « Mon avancement » est maintenant dans « Mon lancement »
+  const [sec, setSec] = useState(initial === 'avancement' ? 'lancement' : initial);
   const save = act.saveSettings;
   const S_ = { S, settings, all, today, act, save };
   const sections = [
-    ['avancement', 'leaf', 'Mon avancement', `Site ${all.ctx.siteOnline ? 'en ligne' : 'pas encore en ligne'} · entreprise ${all.ctx.entrepriseCreated ? 'créée' : 'pas encore créée'}`],
-    ['lancement', 'check', 'Mon lancement', `${all.launch.filter((x) => x.done).length}/${all.launch.length} étapes faites`],
+    ['lancement', 'leaf', 'Mon lancement', `${all.launch.filter((x) => x.done).length}/${all.launch.length} étapes faites · site ${all.ctx.siteOnline ? 'en ligne' : 'pas encore en ligne'} · entreprise ${all.ctx.entrepriseCreated ? 'créée' : 'pas encore créée'}`],
     ['reperes', 'star', 'Mes repères', 'Mes chiffres, mes règles d’écriture, mes posts'],
     ['recurring', 'calendar', 'Mes tâches récurrentes', 'Ajouter, modifier, choisir la fréquence'],
     ['prospection', 'prospect', 'Prospection', `${prospectionSettings(settings).goal} mails par semaine · ${prospectionSettings(settings).mode === 'bloc' ? 'en un bloc' : '5 par jour'}`],
@@ -26,7 +26,7 @@ export function SettingsScreen({ S, settings, all, today, act, onBack, initial =
     ['security', 'lock', 'Sécurité et compte', 'Double authentification, déconnexion'],
   ];
   const hidden = { posts: ['posts', 'edit', 'Ma banque de posts', ''] };
-  const Cur = { avancement: Avancement, lancement: Lancement, reperes: Reperes, posts: Posts, recurring: Recurring, prospection: Prospection, notif: Notifications, activity: Activity, money: MoneySettings, rules: Rules, backup: Backup, security: Security }[sec];
+  const Cur = { lancement: Lancement, reperes: Reperes, posts: Posts, recurring: Recurring, prospection: Prospection, notif: Notifications, activity: Activity, money: MoneySettings, rules: Rules, backup: Backup, security: Security }[sec];
   return html`<div class="screen">
     <div class="topbar"><button class="icon-btn" onClick=${() => (sec ? setSec(null) : onBack())} aria-label="Retour"><${Icon} name="back" /></button>
       <h1 class="grow">${sec ? (sections.find((s) => s[0] === sec) || hidden[sec])[2] : 'Réglages'}</h1></div>
@@ -73,11 +73,18 @@ function Notifications({ S, settings, act, save }) {
       <p class="small muted" style="margin-top:8px">iOS 16.4 ou plus. Si rien n’arrive : Réglages de l’iPhone › Notifications › Serelys › Autoriser les notifications. Et vérifie que le mode Concentration ne les bloque pas.</p>
     </div>
     <div class="card">
+      <h2>Ce que je reçois</h2>
+      <${Seg} value=${settings.notifLevel || 'essentiel'} onChange=${(v) => save({ notifLevel: v })} options=${[['essentiel', 'L’essentiel'], ['complet', 'Toute ma fiche']]} />
+      <p class="small muted" style="margin-top:10px">${(settings.notifLevel || 'essentiel') === 'essentiel'
+        ? 'Le matin : l’étape en cours de mon lancement, mes rendez-vous, mes tâches ajoutées à la main, les échéances légales proches et les tâches du jour de mes clientes. Les rappels de 10 h et 12 h ne partent que pour les échéances et les clientes. Rien sur la routine ni les tâches « pour plus tard ».'
+        : 'Le matin : toute ma fiche du jour (et le lundi, la semaine). À 10 h et 12 h : ce qu’il reste à cocher. Le vendredi : les mails de prospection qui manquent.'}</p>
+    </div>
+    <div class="card">
       <h2>Quand je reçois quoi</h2>
       <${Field} label="Résumé du jour (et le lundi : résumé de la semaine)"><${Input} type="time" value=${times.summary} onChange=${(v) => v && save({ notifTimes: { ...times, summary: v, weekly: v } })} /></${Field}>
       <div class="row"><div class="grow"><${Field} label="1er rappel"><${Input} type="time" value=${times.reminders[0]} onChange=${(v) => v && save({ notifTimes: { ...times, reminders: [v, times.reminders[1]] } })} /></${Field}></div>
         <div class="grow"><${Field} label="2e rappel"><${Input} type="time" value=${times.reminders[1]} onChange=${(v) => v && save({ notifTimes: { ...times, reminders: [times.reminders[0], v] } })} /></${Field}></div></div>
-      <p class="small muted">Les rappels ne partent que s’il reste des tâches du jour non cochées ou des tâches en retard. Les visios ont en plus un rappel 1 h avant. Heure de Paris.</p>
+      <p class="small muted">Les rappels ne partent que s’il reste quelque chose à faire. Les rendez-vous ont en plus un rappel 1 h avant. Rien le samedi et le dimanche, sauf les rendez-vous. Heure de Paris.</p>
     </div>
     <div class="card">
       <h2>Le programme en ligne</h2>
@@ -132,7 +139,13 @@ function Rules({ S, all, act, save }) {
     <p class="small muted" style="margin:0 6px 14px">Ici tu changes les règles une fois pour toutes : tout se recalcule aussitôt. Dans les titres, {creche} = nom de la crèche, {mois} = mois en cours, {mois1} = mois suivant.</p>
     <div class="card"><h2>Prix</h2>
       ${Object.entries(config.plans).map(([k, p]) => html`<${Field} label=${`Forfait ${p.label} (€/mois)`}><${Input} type="number" value=${p.price} onChange=${(v) => setOver({ plans: { ...(over.plans || {}), [k]: { ...(over.plans?.[k] || {}), price: Number(v) } } })} /></${Field}>`)}
-      <${Field} label="Prestation ajoutée (€/mois)"><${Input} type="number" value=${config.addonPrice} onChange=${(v) => setOver({ addonPrice: Number(v) })} /></${Field}>
+      <p class="small muted">Plus d’échange ni d’ajout de tâches : pour avoir plus, l’établissement passe au forfait supérieur.</p>
+    </div>
+    <div class="card"><h2>Quand mes tâches d’entrepreneuse apparaissent</h2>
+      <p class="small muted" style="margin-bottom:8px">Pour ne voir que ce qui sert maintenant. Le bouton « Pas maintenant… » d’une tâche change aussi ce réglage.</p>
+      ${[['myRules', 'chaque mois'], ['yearlyRules', 'chaque année'], ['weekdayRules', 'chaque jour ouvré']].map(([list, freq]) => (config[list] || []).map((r) => html`<div style="padding:8px 0;border-bottom:1px solid var(--line)">
+        <div style="font-weight:700">${r.title}</div><div class="small muted" style="margin-bottom:6px">${freq}${r.legal ? ' · échéance légale ou paiement' : ''}</div>
+        <${Select} value=${r.when || (r.clientsOnly ? 'clientes' : '')} options=${Object.entries(WHEN)} onChange=${(v) => upd(list, r.id, { when: v || '', clientsOnly: false })} /></div>`))}
     </div>
     <div class="card"><h2>Tâches de chaque mois</h2>
       ${config.rules.map((r) => html`<div style="padding:10px 0;border-bottom:1px solid var(--line)">

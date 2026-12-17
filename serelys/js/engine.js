@@ -92,16 +92,20 @@ export function clientStage(c, today) {
   return 'prospect';
 }
 
+// Échanges et ajouts de tâches : arrêtés le 2 décembre 2026 (maxSwaps / maxAddons à 0) ; les anciens sont ignorés.
+const swapsOf = (c, config) => (config.maxSwaps ? c.swaps || [] : []);
+const addonsOf = (c, config) => (config.maxAddons ? c.addons || [] : []);
+
 // Prestations de la cliente à une date donnée (forfait − échanges + ajouts)
 export function clientServices(c, config, date) {
   const rank = config.plans[c.plan]?.rank || 1;
   const ids = new Set(config.services.filter((s) => (config.plans[s.plan]?.rank || 1) <= rank).map((s) => s.id));
-  for (const sw of c.swaps || []) {
+  for (const sw of swapsOf(c, config)) {
     if (sw.since && date && date < sw.since) continue;
     if (sw.remove) ids.delete(sw.remove);
     if (sw.add) ids.add(sw.add);
   }
-  for (const a of c.addons || []) {
+  for (const a of addonsOf(c, config)) {
     if (a.since && date && date < a.since) continue;
     ids.add(a.service);
   }
@@ -115,7 +119,7 @@ export function clientMoteurs(c, config, date) {
 // Une prestation ajoutée est facturée si elle vient d'un forfait supérieur, n'est plus en essai.
 function chargedAddons(c, config, date) {
   const rank = config.plans[c.plan]?.rank || 1;
-  return (c.addons || []).filter((a) => {
+  return addonsOf(c, config).filter((a) => {
     const s = config.services.find((x) => x.id === a.service);
     if (!s || (config.plans[s.plan]?.rank || 1) <= rank) return false;
     if (a.since && date < a.since) return false;
@@ -162,8 +166,8 @@ export function computeInvoices(ctx, toYm) {
       }
       const discounts = [];
       const isFirst = first && (!c.historyFrom || ym(c.historyFrom) <= ym(d.paidStart));
-      if (isFirst && c.marraineId && c.plan === 'premium') {
-        discounts.push({ label: 'Parrainage : remise filleule', amount: config.filleulePremiumDiscount, kind: 'filleule' });
+      if (isFirst && c.marraineId && config.filleuleDiscount) {
+        discounts.push({ label: 'Parrainage : remise de bienvenue', amount: config.filleuleDiscount, kind: 'filleule' });
       }
       first = false;
       all.push({ key, clientId: c.id, test: !!c.test, month: m, date, lines, prorata, discounts, isFirst,
@@ -177,7 +181,7 @@ export function computeInvoices(ctx, toYm) {
   };
   for (const inv of all) inv.gross = gross(inv);
 
-  // Remises de parrainage : 150 € à la marraine quand la 1re facture d'une filleule est payée.
+  // Remises de parrainage : 50 € à la marraine quand la 1re facture d'une filleule est payée.
   const credits = [];
   for (const f of clients) {
     if (!f.marraineId || !ctx.byId[f.marraineId]) continue;
@@ -245,11 +249,11 @@ function makeTask(t) {
 function quoteSummary(c, ctx) {
   const { config } = ctx;
   const parts = [`Forfait ${config.plans[c.plan]?.label} (${euro(config.plans[c.plan]?.price || 0)}/mois)`];
-  for (const sw of c.swaps || []) {
+  for (const sw of swapsOf(c, config)) {
     const r = config.services.find((s) => s.id === sw.remove); const a = config.services.find((s) => s.id === sw.add);
     parts.push(`Échange : ${r?.label || '?'} → ${a?.label || '?'}`);
   }
-  for (const a of c.addons || []) {
+  for (const a of addonsOf(c, config)) {
     const s = config.services.find((x) => x.id === a.service);
     parts.push(`Ajout : ${s?.label} (+${config.addonPrice} €/mois${a.trialEnd ? `, essai gratuit jusqu’au ${fmtShort(a.trialEnd)}` : ''})`);
   }
@@ -268,10 +272,6 @@ function oneshotItems(c, ctx) {
   const items = [];
   for (const [plan, list] of Object.entries(config.oneshots)) {
     if ((config.plans[plan]?.rank || 1) <= rank) list.forEach((l, i) => items.push({ id: `${plan}-${i}`, label: l }));
-  }
-  if (c.marraineId) {
-    const above = Object.entries(config.plans).find(([, p]) => p.rank === rank + 1);
-    if (above) items.push({ id: 'filleule', label: `Cadeau de parrainage : 1 one-shot offert du forfait ${above[1].label} (au choix)` });
   }
   return items;
 }
@@ -427,7 +427,7 @@ function dateLinkedTasks(c, ctx) {
   if (d.offert && (!d.end || d.end >= addDays(day(d.offert.end), -5))) {
     out.push(makeTask({ key: `c:${c.id}:offert-fin`, clientId: c.id, date: addDays(day(d.offert.end), -5), title: `Demander à ${n} si elle continue après le mois offert`, note: [`Fin du mois offert : ${fmtDate(d.offert.end)}.`] }));
   }
-  for (const a of c.addons || []) {
+  for (const a of addonsOf(c, config)) {
     if (!isDate(a.trialEnd)) continue;
     const s = config.services.find((x) => x.id === a.service);
     out.push(makeTask({ key: `c:${c.id}:essai:${a.service}`, clientId: c.id, date: addDays(day(a.trialEnd), -5),
@@ -449,22 +449,22 @@ function myTasks(ctx, invoices, fromYm, toYm) {
   const add = (t) => out.push(makeTask({ mine: true, ...t }));
   for (const m of monthsBetween(fromYm, toYm)) {
     for (const r of config.myRules) {
-      if (r.disabled) continue;
-      add({ key: `e:${r.id}:${m}`, date: dateIn(m, r.day), title: fill(r.title, { mois: monthName(m) }), note: r.note ? [r.note] : null, legal: !!r.legal });
+      if (r.disabled || !whenOpen(r, ctx)) continue;
+      add({ key: `e:${r.id}:${m}`, date: dateIn(m, r.day), title: fill(r.title, { mois: monthName(m) }), note: r.note ? [r.note] : null, legal: !!r.legal, ruleRef: { list: 'myRules', id: r.id } });
     }
   }
   for (const r of config.weekdayRules || []) {
-    if (r.disabled || (r.clientsOnly && ctx.mode !== 'clientes')) continue;
+    if (r.disabled || !whenOpen(r, ctx)) continue;
     for (let d = firstOf(fromYm); d <= lastOf(toYm); d = addDays(d, 1)) {
       const wd = weekday(d);
-      if (wd >= 1 && wd <= 5) add({ key: `e:${r.id}:${d}`, date: d, title: r.title, note: r.note ? [r.note] : null, daily: true });
+      if (wd >= 1 && wd <= 5) add({ key: `e:${r.id}:${d}`, date: d, title: r.title, note: r.note ? [r.note] : null, daily: true, ruleRef: { list: 'weekdayRules', id: r.id } });
     }
   }
   const allYears = [...new Set(monthsBetween(fromYm, toYm).map((m) => m.slice(0, 4)))];
   for (const y of allYears) {
     for (const r of config.yearlyRules || []) {
-      if (r.disabled) continue;
-      add({ key: `e:${r.id}:${y}`, date: `${y}-${r.date}`, due: r.due ? `${y}-${r.due}` : null, title: r.title, note: r.note ? [r.note] : null, legal: !!r.legal });
+      if (r.disabled || !whenOpen(r, ctx)) continue;
+      add({ key: `e:${r.id}:${y}`, date: `${y}-${r.date}`, due: r.due ? `${y}-${r.due}` : null, title: r.title, note: r.note ? [r.note] : null, legal: !!r.legal, ruleRef: { list: 'yearlyRules', id: r.id } });
     }
     if (settings.rcProRenewal) add({ key: `e:rcpro-renouvellement:${y}`, date: `${y}-${settings.rcProRenewal}`, title: 'Renouveler mon assurance RC pro', note: ['C’est sa date anniversaire.'], legal: true });
   }
@@ -477,7 +477,7 @@ function myTasks(ctx, invoices, fromYm, toYm) {
       title: `Déclarer mon chiffre d’affaires ${p.label} à l’Urssaf`, note: [`${euro(amount)} encaissés. Avant le ${fmtDate(p.deadline)}.`] });
   }
   const years = [...new Set(monthsBetween(fromYm, toYm).map((m) => m.slice(0, 4)))];
-  for (const y of years) {
+  for (const y of ctx.entrepriseCreated ? years : []) {
     add({ key: `e:obligations:${y}`, date: `${y}-${settings.obligationsDate}`, title: 'Relire mes obligations d’entrepreneuse', note: ['Les règles changent chaque année.'] });
   }
   if (settings.rcProDate) add({ key: 'e:rcpro', date: day(settings.rcProDate), title: 'Souscrire mon assurance RC pro', note: ['Avant la première signature.'] });
@@ -491,7 +491,7 @@ function myTasks(ctx, invoices, fromYm, toYm) {
         note: [left >= 0 ? `Il reste ${left} jour${left > 1 ? 's' : ''} (jusqu’au ${fmtDate(limit)}). Passé 60 jours, l’ACRE est perdue.` : `Le délai de 60 jours est passé depuis le ${fmtDate(limit)}.`] });
     }
   }
-  if (settings.eInvoiceDate) add({ key: 'e:facture-electronique', date: day(settings.eInvoiceDate), title: 'Préparer la facture électronique', note: ['Obligatoire pour émettre des factures à partir du 1er septembre 2027.'], legal: true });
+  if (settings.eInvoiceDate && ctx.entrepriseCreated) add({ key: 'e:facture-electronique', date: day(settings.eInvoiceDate), title: 'Préparer la facture électronique', note: ['Obligatoire pour émettre des factures à partir du 1er septembre 2027.'], legal: true });
   return out;
 }
 
@@ -623,6 +623,15 @@ export function gateOpen(gate, ctx) {
   if (gate === 'entreprise') return ctx.entrepriseCreated;
   return true;
 }
+// Mes tâches automatiques : à partir de quand elles apparaissent (réglable tâche par tâche)
+export const WHEN = { '': 'Tout de suite', entreprise: 'Quand mon entreprise est créée', clientes: 'Quand j’ai des clientes', jamais: 'Jamais (en pause)' };
+export function whenOpen(r, ctx) {
+  const w = r.when || (r.clientsOnly ? 'clientes' : '');
+  if (w === 'jamais') return false;
+  if (w === 'clientes') return ctx.mode === 'clientes';
+  if (w === 'entreprise') return ctx.entrepriseCreated;
+  return true;
+}
 const prospectionUrl = (ctx) => prospectionSettings(ctx.settings).url || ctx.settings.libraryUrl || null;
 
 // ---------------------------------------------------------------- Prospection : X mails par semaine
@@ -738,6 +747,7 @@ export function computeAll(state, today, { monthsAhead = 3 } = {}) {
     t.late = !t.done && !t.noCarry && t.plan < today;
     if (t.noCarry && !t.done && t.plan < today) t.hidden = true;
     if (t.hideDone && t.done && (!t.doneAt || day(t.doneAt) < today)) t.hidden = true;
+    if (st.skipped && !t.done) t.hidden = true; // « Passer cette fois »
     if (t.expires && !t.done && today > t.expires) t.hidden = true; // ex. relire mes réponses : inutile après la visio
     if (t.daily && !t.done && t.date < today) t.hidden = true;
     t.today = !t.done && t.plan === today;
@@ -753,6 +763,17 @@ export function computeAll(state, today, { monthsAhead = 3 } = {}) {
     const past = group.filter((t) => t.date <= today).sort((a, b) => b.date.localeCompare(a.date));
     const keep = past[0] || [...group].sort((a, b) => a.date.localeCompare(b.date))[0];
     for (const t of group) if (t !== keep) t.hidden = true;
+  }
+  // Une tâche qui revient (chaque semaine, chaque mois…) et que j'ai laissée passer : seule la plus
+  // récente reste. Les fois d'avant ne s'empilent pas en retard.
+  const series = new Map();
+  for (const t of tasks) {
+    const id = t.clientId ? null : t.recurringId && !t.todo && !t.noCarry ? `r:${t.recurringId}` : t.ruleRef && !t.daily ? `e:${t.ruleRef.id}` : null;
+    if (id && t.plan <= today) (series.get(id) || series.set(id, []).get(id)).push(t);
+  }
+  for (const list of series.values()) {
+    const latest = list.reduce((a, b) => (b.plan > a.plan ? b : a));
+    for (const t of list) if (t !== latest && !t.done) { t.hidden = true; t.superseded = true; }
   }
   tasks.sort((a, b) => (a.date + (a.time || '99')).localeCompare(b.date + (b.time || '99')));
   return { ctx, tasks, invoices, mode: ctx.mode, launch: ctx.launch };
@@ -798,7 +819,12 @@ export function ficheView(all, d, today) {
   const urgent = (t) => (t.legal && t.due && t.due >= today ? 0 : 1);
   late.sort((a, b) => urgent(a) - urgent(b) || a.plan.localeCompare(b.plan));
   const all2 = [...late, ...items];
-  return { late, items, total: all2.length, done: all2.filter((t) => t.done).length, remaining: all2.filter((t) => !t.done) };
+  // Un jour à venir : ce qui reste en cours tant que je ne l'ai pas coché (étape du lancement,
+  // tâches « une fois », tâches reportées ou en retard), pour voir ce qui m'attend vraiment.
+  const ongoing = d > today ? vis.filter((t) => !t.done && !planned.includes(t)
+    && (t.launch || t.todo || (t.late && !t.daily) || (t.plan === today && !t.noCarry && !t.daily && !t.time && t.kind !== 'event')))
+    .sort((a, b) => (a.launch ? 0 : a.todo ? 2 : 1) - (b.launch ? 0 : b.todo ? 2 : 1) || (a.order ?? 99) - (b.order ?? 99) || a.plan.localeCompare(b.plan)) : [];
+  return { late, items, ongoing, total: all2.length, done: all2.filter((t) => t.done).length, remaining: all2.filter((t) => !t.done) };
 }
 
 export function todayView(all, today) {
@@ -877,18 +903,52 @@ export function notifiable(t, ctx) {
 const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
 const bullets = (tasks, max = 4) => tasks.slice(0, max).map((t) => `• ${t.title}`).concat(tasks.length > max ? [`• et ${tasks.length - max} autre${tasks.length - max > 1 ? 's' : ''}`] : []);
 
+// Notifications « essentielles » (réglage par défaut) : seulement ce qui compte vraiment.
+// L'étape en cours de mon lancement, mes rendez-vous, mes tâches ajoutées à la main,
+// les échéances légales proches et, avec des clientes, leurs tâches du jour.
+export function essential(t, ctx, today) {
+  if (t.done || t.hidden) return false;
+  if (t.time || t.kind === 'event') return t.plan === today; // un rendez-vous passé n'est plus à notifier
+  if (t.launch || t.manual) return true;
+  if (t.key.startsWith('rv:')) return true; // la veille d'une visio : relire mes réponses par cœur
+  if (t.legal && t.legalSoon && (!t.mine || ctx.entrepriseCreated)) return true;
+  if (t.client && (ctx.mode === 'clientes' || t.client.test)) return t.plan === today || (t.due && t.due <= today);
+  return false;
+}
+
 // Une seule notification par créneau. kind : 'summary' (8 h : ma fiche du jour, + la semaine le lundi)
 // ou 'reminder' (10 h / 12 h : ce qu'il reste à cocher ; le vendredi à 12 h, les mails de prospection
 // qui manquent pour la semaine si weekCheck). Renvoie null s'il n'y a rien à dire.
+// Réglage « essentiel » (par défaut) : moins de notifications, voir essential().
 export function buildNotification(state, today, kind, { weekly = false, weekCheck = false } = {}) {
   const all = computeAll(state, today, { monthsAhead: 2 });
   const { ctx } = all;
   const fiche = ficheView(all, today, today);
+  const soft = isoWeekday(today) >= 6;
+  const lines = [];
+  if ((ctx.settings.notifLevel || 'essentiel') !== 'complet') {
+    const list = [...fiche.late, ...fiche.items].filter((t) => essential(t, ctx, today));
+    const step = list.find((t) => t.launch);
+    const others = list.filter((t) => !t.launch && !(t.time && kind === 'reminder')); // les rendez-vous ont leur rappel 1 h avant
+    if (kind === 'summary') {
+      if (step && !soft) lines.push(`Mon lancement : ${step.title} (étape ${step.launchPos}/${step.launchTotal})`);
+      const keep = soft ? others.filter((t) => t.time || t.legal) : others;
+      if (keep.length) lines.push(`Aujourd’hui : ${plural(keep.length, 'chose')} à ne pas oublier`, ...bullets(keep));
+      if (!lines.length) return null;
+      return { title: `Serelys · ${fmtDate(today)}`, body: lines.join('\n'), tag: `summary-${today}`, count: keep.length + (step && !soft ? 1 : 0) };
+    }
+    if (kind === 'reminder') {
+      if (soft) return null;
+      // Les rappels ne parlent que des échéances et des tâches des clientes (pas de l'étape du lancement)
+      const rest = others.filter((t) => !t.manual || t.plan <= today);
+      if (!rest.length) return null;
+      return { title: 'Serelys · petit rappel', body: [`Il reste ${plural(rest.length, 'chose')} à faire :`, ...bullets(rest, 4)].join('\n'), tag: `reminder-${today}`, count: rest.length };
+    }
+    return null;
+  }
   const late = fiche.late.filter((t) => !t.done && notifiable(t, ctx));
   const todays = fiche.items.filter((t) => !t.done && notifiable(t, ctx));
-  const lines = [];
   if (kind === 'summary') {
-    const soft = isoWeekday(today) >= 6;
     if (soft) late.length = 0; // jour souple : rien d'obligatoire, pas de rappel du retard
     const n = todays.length + late.length;
     if (n) lines.push(`Ma fiche du jour : ${plural(n, 'tâche')}${late.length ? `, dont ${late.length} en retard` : ''}`, ...bullets([...late, ...todays]));
@@ -905,7 +965,7 @@ export function buildNotification(state, today, kind, { weekly = false, weekChec
     return { title: `Serelys · ${fmtDate(today)}`, body: lines.join('\n'), tag: `summary-${today}`, count: n };
   }
   if (kind === 'reminder') {
-    if (isoWeekday(today) >= 6) return null; // jour souple
+    if (soft) return null; // jour souple
     const rest = [...late, ...todays];
     if (rest.length) lines.push(`Il reste ${plural(rest.length, 'chose')} à cocher :`, ...bullets(rest, 4));
     if (weekCheck) {

@@ -10,7 +10,8 @@ export function Reperes({ S, all, act }) {
     <div class="card">
       <h2><${Icon} name="euro" size=${20} /> Mes prix</h2>
       ${Object.values(config.plans).map((p) => html`<div class="kv"><span>${p.label}</span><b>${euro(p.price)} / mois</b></div>`)}
-      <div class="kv"><span>Tâche ajoutée</span><b>${euro(config.addonPrice)} / mois</b></div>
+      <div class="kv"><span>Parrainage</span><b>${euro(config.parrainageCredit)} / ${euro(config.filleuleDiscount)}</b></div>
+      <p class="small muted" style="margin-top:6px">${euro(config.parrainageCredit)} de remise pour l’établissement qui recommande, ${euro(config.filleuleDiscount)} sur la 1re facture du nouveau. Plus d’échange ni d’ajout de tâches : on passe au forfait supérieur.</p>
     </div>
     ${doc?.sections?.length ? doc.sections.map((sec) => html`<div class="card">
       <h2>${sec.title}</h2>

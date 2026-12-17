@@ -70,8 +70,10 @@ test('Tâches à faire une seule fois : sur la fiche du jour jusqu’à ce que j
   assert.ok(!titles(s, WED).includes('Créer mon profil LinkedIn'), 'le lendemain, elle a disparu');
 });
 
-test('Notification de 8 h avec la routine', () => {
+test('Notification de 8 h avec la routine (réglage « toute ma fiche ») ; rien sur la routine par défaut', () => {
   const s = state({ site: true, entreprise: true });
+  assert.equal(buildNotification(s, TUE, 'summary'), null, 'l’essentiel : pas de notification pour la routine');
+  s.settings.notifLevel = 'complet';
   const n = buildNotification(s, TUE, 'summary');
   assert.match(n.body, /Ma fiche du jour : \d+ tâches/);
   assert.match(n.body, /• /);
@@ -94,7 +96,7 @@ test('Mise à jour des données : la routine est ajoutée, rien n’est supprim�
   assert.ok(!w.some((x) => x.data === null || x.kind === 'prospect'));
   const st = w.find((x) => x.kind === 'settings').data;
   assert.equal(st.siteOnline, false);
-  assert.equal(st.dataVersion, 4);
+  assert.equal(st.dataVersion, 5);
 });
 
 test('Banque de posts : rotation 1, 6, 2, 7, 3, 8, 4, 9, 5, 10, puis on recommence', async () => {
@@ -140,6 +142,7 @@ test('La veille d’une visio : relire mes réponses par cœur', () => {
 
 test('Samedi et dimanche : jours souples, pas de rappel à 10 h ni à 12 h', () => {
   const s = state({ site: true, entreprise: true });
+  s.settings.notifLevel = 'complet';
   assert.equal(buildNotification(s, '2026-11-28', 'reminder'), null);
   assert.equal(buildNotification(s, '2026-11-29', 'reminder'), null);
   assert.ok(buildNotification(s, FRI, 'reminder'), 'le vendredi, si');
